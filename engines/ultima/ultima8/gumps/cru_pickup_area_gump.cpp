@@ -36,7 +36,7 @@ DEFINE_RUNTIME_CLASSTYPE_CODE(CruPickupAreaGump)
 
 CruPickupAreaGump::CruPickupAreaGump() : Gump() { }
 
-CruPickupAreaGump::CruPickupAreaGump(bool unused) : Gump(PICKUP_GUMP_GAP, PICKUP_GUMP_GAP, 200, 500, 0, 0, LAYER_ABOVE_NORMAL) {
+CruPickupAreaGump::CruPickupAreaGump(bool unused) : Gump(PICKUP_GUMP_GAP, PICKUP_GUMP_GAP, 360, 500, 0, 0, LAYER_ABOVE_NORMAL) {
 }
 
 CruPickupAreaGump::~CruPickupAreaGump() {

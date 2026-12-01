@@ -21,10 +21,10 @@
 
 #include "ultima/ultima8/ultima8.h"
 
+#include "common/compression/unzip.h"
 #include "common/file.h"
 #include "common/rational.h"
 #include "common/translation.h"
-#include "common/compression/unzip.h"
 #include "engines/dialogs.h"
 #include "engines/util.h"
 #include "image/png.h"
@@ -93,7 +93,7 @@
 #include "ultima/ultima8/debugtools.h"
 #endif
 
-//#define PAINT_TIMING 1
+// #define PAINT_TIMING 1
 
 #define GAME_FRAME_TIME 50
 
@@ -119,20 +119,19 @@ inline bool HasPreventSaveFlag(const Gump *g) { return g->hasFlags(Gump::FLAG_PR
 
 Ultima8Engine *Ultima8Engine::_instance = nullptr;
 
-Ultima8Engine::Ultima8Engine(OSystem *syst, const Ultima::UltimaGameDescription *gameDesc) :
-		Engine(syst), _gameDescription(gameDesc), _randomSource("Ultima8"),
-		_isRunning(false),  _gameInfo(nullptr),
-		_configFileMan(nullptr), _saveCount(0), _game(nullptr), _lastError(Common::kNoError),
-		_kernel(nullptr), _objectManager(nullptr), _mouse(nullptr), _ucMachine(nullptr),
-		_screen(nullptr), _hdScreen(nullptr), _hdScaleX(0x10000), _hdScaleY(0x10000), _hdOcclusionCount(0), _fontManager(nullptr), _localization(nullptr), _paletteManager(nullptr), _gameData(nullptr),
-		_world(nullptr), _desktopGump(nullptr), _gameMapGump(nullptr), _avatarMoverProcess(nullptr),
-		_frameSkip(false), _frameLimit(true), _interpolate(true), _animationRate(100),
-		_avatarInStasis(false), _cruStasis(false), _showEditorItems(false), _inversion(0),
-		_showTouching(false), _hackMoverEnabled(false), _timeOffset(0),
-		_hasCheated(false), _cheatsEnabled(false),
-		_fontOverride(false), _fontAntialiasing(false), _audioMixer(0), _inverterGump(nullptr),
-		_lerpFactor(256), _inBetweenFrame(false), _crusaderTeleporting(false), _moveKeyFrame(0),
-		_highRes(false), _priorFrameCounterTime(0) {
+Ultima8Engine::Ultima8Engine(OSystem *syst, const Ultima::UltimaGameDescription *gameDesc) : Engine(syst), _gameDescription(gameDesc), _randomSource("Ultima8"),
+																							 _isRunning(false), _gameInfo(nullptr),
+																							 _configFileMan(nullptr), _saveCount(0), _game(nullptr), _lastError(Common::kNoError),
+																							 _kernel(nullptr), _objectManager(nullptr), _mouse(nullptr), _ucMachine(nullptr),
+																							 _screen(nullptr), _hdScreen(nullptr), _hdScaleX(0x10000), _hdScaleY(0x10000), _hdOcclusionCount(0), _fontManager(nullptr), _localization(nullptr), _paletteManager(nullptr), _gameData(nullptr),
+																							 _world(nullptr), _desktopGump(nullptr), _gameMapGump(nullptr), _avatarMoverProcess(nullptr),
+																							 _frameSkip(false), _frameLimit(true), _interpolate(true), _animationRate(100),
+																							 _avatarInStasis(false), _cruStasis(false), _showEditorItems(false), _inversion(0),
+																							 _showTouching(false), _hackMoverEnabled(false), _timeOffset(0),
+																							 _hasCheated(false), _cheatsEnabled(false),
+																							 _fontOverride(false), _fontAntialiasing(false), _audioMixer(0), _inverterGump(nullptr),
+																							 _lerpFactor(256), _inBetweenFrame(false), _crusaderTeleporting(false), _moveKeyFrame(0),
+																							 _highRes(false), _priorFrameCounterTime(0) {
 	_instance = this;
 }
 
@@ -165,7 +164,7 @@ Common::Error Ultima8Engine::run() {
 	return result;
 }
 
-void Ultima8Engine::initializePath(const Common::FSNode& gamePath) {
+void Ultima8Engine::initializePath(const Common::FSNode &gamePath) {
 	Engine::initializePath(gamePath);
 
 	// Crusader: No Regret (DOS/German)
@@ -244,7 +243,7 @@ Common::Error Ultima8Engine::initialize() {
 	_kernel->addProcessLoader("ResurrectionProcess",
 							  ProcessLoader<ResurrectionProcess>::load);
 	_kernel->addProcessLoader("DeleteActorProcess",
-		ProcessLoader<DestroyItemProcess>::load);  // YES, this is intentional
+							  ProcessLoader<DestroyItemProcess>::load); // YES, this is intentional
 	_kernel->addProcessLoader("DestroyItemProcess",
 							  ProcessLoader<DestroyItemProcess>::load);
 	_kernel->addProcessLoader("SplitItemProcess",
@@ -408,8 +407,7 @@ void Ultima8Engine::pauseEngineIntern(bool pause) {
 }
 
 bool Ultima8Engine::hasFeature(EngineFeature f) const {
-	return
-		(f == kSupportsSubtitleOptions) ||
+	return (f == kSupportsSubtitleOptions) ||
 		   (f == kSupportsReturnToLauncher) ||
 		   (f == kSupportsLoadingDuringRuntime) ||
 		   (f == kSupportsSavingDuringRuntime) ||
@@ -635,11 +633,11 @@ static uint32 _fastTicksNow() {
 Common::Error Ultima8Engine::runGame() {
 	_isRunning = true;
 
-	int32 next_ticks = _fastTicksNow();  // Next time is right now!
+	int32 next_ticks = _fastTicksNow(); // Next time is right now!
 
 	Common::Event event;
 	while (_isRunning) {
-		_inBetweenFrame = true;  // Will get set false if it's not an _inBetweenFrame
+		_inBetweenFrame = true; // Will get set false if it's not an _inBetweenFrame
 
 		if (!_frameLimit) {
 			for (unsigned int tick = 0; tick < Kernel::TICKS_PER_FRAME; tick++) {
@@ -668,10 +666,12 @@ Common::Error Ultima8Engine::runGame() {
 
 				// If frame skipping is off, we will only recalc next
 				// ticks IF the frames are taking up 'way' too much time.
-				if (!_frameSkip && diff <= -_animationRate * 2) next_ticks = _animationRate + ticks;
+				if (!_frameSkip && diff <= -_animationRate * 2)
+					next_ticks = _animationRate + ticks;
 
 				diff = next_ticks - ticks;
-				if (!_frameSkip) break;
+				if (!_frameSkip)
+					break;
 			}
 
 			// Calculate the lerp_factor
@@ -970,7 +970,7 @@ bool Ultima8Engine::getHDTextSize(int width, int height, int &hdWidth, int &hdHe
 		// keep the shape the game would have on screen
 		int aspectH = height;
 		if (g_system->getFeatureState(OSystem::kFeatureAspectRatioCorrection) &&
-		        width == 320 && height == 200)
+			width == 320 && height == 200)
 			aspectH = 240;
 		if ((int64)maxW * aspectH > (int64)maxH * width) {
 			h = maxH;
@@ -981,8 +981,13 @@ bool Ultima8Engine::getHDTextSize(int width, int height, int &hdWidth, int &hdHe
 		}
 	}
 
-	if (w < width * 2 || h < height * 2)
-		return false;
+	if (GAME_IS_U8) {
+		if (w < width * 2 || h < height * 2)
+			return false;
+	} else {
+		if (w <= width || h <= height)
+			return false;
+	}
 	hdWidth = w;
 	hdHeight = h;
 	return true;
@@ -1093,7 +1098,7 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 }
 
 void Ultima8Engine::handleDelayedEvents() {
-	//uint32 now = g_system->getMillis();
+	// uint32 now = g_system->getMillis();
 
 	_mouse->handleDelayedEvents();
 }
@@ -1389,8 +1394,7 @@ bool Ultima8Engine::canSaveGameStateCurrently(Common::U32String *msg) {
 		return false;
 
 	// Check for gumps that prevent saving
-	if (_desktopGump->FindGump(&HasPreventSaveFlag, true))
-	{
+	if (_desktopGump->FindGump(&HasPreventSaveFlag, true)) {
 		return false;
 	}
 
@@ -1506,7 +1510,8 @@ Common::Error Ultima8Engine::saveGameStream(Common::WriteStream *stream, bool is
 	delete sgw;
 
 	// Restore mouse over
-	if (gump) gump->onMouseOver();
+	if (gump)
+		gump->onMouseOver();
 
 	debug(1, "Done");
 
@@ -1519,7 +1524,8 @@ void Ultima8Engine::resetEngine() {
 	debug(1, "-- Resetting Engine --");
 
 	// kill music
-	if (_audioMixer) _audioMixer->reset();
+	if (_audioMixer)
+		_audioMixer->reset();
 
 	// now, reset everything (order matters)
 	_world->reset();
@@ -1610,7 +1616,8 @@ bool Ultima8Engine::newGame(int saveSlot) {
 
 	_kernel->addProcess(new SchedulerProcess());
 
-	if (_audioMixer) _audioMixer->createProcesses();
+	if (_audioMixer)
+		_audioMixer->createProcesses();
 
 	//	av->teleport(40, 16240, 15240, 64); // central Tenebrae
 	//	av->teleport(3, 11391, 1727, 64); // docks, near gate
@@ -1657,17 +1664,17 @@ void Ultima8Engine::applyGameSettings() {
 
 	const GameInfo *info = getGameInfo();
 	bool supportedL10n = info &&
-	                     (info->_type == GameInfo::GAME_U8 ||
-	                      info->_type == GameInfo::GAME_REMORSE ||
-	                      info->_type == GameInfo::GAME_REGRET) &&
-	                     info->_language == GameInfo::GAMELANG_ENGLISH;
+						 (info->_type == GameInfo::GAME_U8 ||
+						  info->_type == GameInfo::GAME_REMORSE ||
+						  info->_type == GameInfo::GAME_REGRET) &&
+						 info->_language == GameInfo::GAMELANG_ENGLISH;
 	_localization->configure(supportedL10n);
 	// The CJK font replaces the game fonts while localized; when that
 	// changes, start again from the original fonts.
 	Common::String localizationKey = _localization->wantsCJKFont() ? _localization->language() : "";
 
 	if (_fontOverride != fontOverride || _fontAntialiasing != fontAntialiasing ||
-	        _localizationKey != localizationKey) {
+		_localizationKey != localizationKey) {
 		_fontOverride = fontOverride;
 		_fontAntialiasing = fontAntialiasing;
 		_localizationKey = localizationKey;
@@ -1732,7 +1739,7 @@ Common::Error Ultima8Engine::loadGameStream(Common::SeekableReadStream *stream) 
 
 	if (!_gameInfo->match(saveinfo, true)) {
 		Common::String message = "Game mismatch\n";
-		message += "Running _game: " + _gameInfo->getPrintDetails()  + "\n";
+		message += "Running _game: " + _gameInfo->getPrintDetails() + "\n";
 		message += "Savegame    : " + saveinfo.getPrintDetails();
 
 #ifdef DEBUG
@@ -1767,7 +1774,8 @@ Common::Error Ultima8Engine::loadGameStream(Common::SeekableReadStream *stream) 
 	ok &= (ds->pos() == ds->size() && !ds->eos());
 	totalok &= ok;
 	debug(1, "UCSTRINGS: %s", (ok ? "ok" : "failed"));
-	if (!ok) message += "UCSTRINGS: failed\n";
+	if (!ok)
+		message += "UCSTRINGS: failed\n";
 	delete ds;
 
 	ds = sg->getDataSource("UCGLOBALS");
@@ -1775,7 +1783,8 @@ Common::Error Ultima8Engine::loadGameStream(Common::SeekableReadStream *stream) 
 	ok &= (ds->pos() == ds->size() && !ds->eos());
 	totalok &= ok;
 	debug(1, "UCGLOBALS: %s", (ok ? "ok" : "failed"));
-	if (!ok) message += "UCGLOBALS: failed\n";
+	if (!ok)
+		message += "UCGLOBALS: failed\n";
 	delete ds;
 
 	ds = sg->getDataSource("UCLISTS");
@@ -1783,7 +1792,8 @@ Common::Error Ultima8Engine::loadGameStream(Common::SeekableReadStream *stream) 
 	ok &= (ds->pos() == ds->size() && !ds->eos());
 	totalok &= ok;
 	debug(1, "UCLISTS: %s", (ok ? "ok" : "failed"));
-	if (!ok) message += "UCLISTS: failed\n";
+	if (!ok)
+		message += "UCLISTS: failed\n";
 	delete ds;
 
 	// KERNEL must be before OBJECTS, for the egghatcher
@@ -1793,7 +1803,8 @@ Common::Error Ultima8Engine::loadGameStream(Common::SeekableReadStream *stream) 
 	ok &= (ds->pos() == ds->size() && !ds->eos());
 	totalok &= ok;
 	debug(1, "KERNEL: %s", (ok ? "ok" : "failed"));
-	if (!ok) message += "KERNEL: failed\n";
+	if (!ok)
+		message += "KERNEL: failed\n";
 	delete ds;
 
 	ds = sg->getDataSource("APP");
@@ -1801,7 +1812,8 @@ Common::Error Ultima8Engine::loadGameStream(Common::SeekableReadStream *stream) 
 	ok &= (ds->pos() == ds->size() && !ds->eos());
 	totalok &= ok;
 	debug(1, "APP: %s", (ok ? "ok" : "failed"));
-	if (!ok) message += "APP: failed\n";
+	if (!ok)
+		message += "APP: failed\n";
 	delete ds;
 
 	// WORLD must be before OBJECTS, for the egghatcher
@@ -1810,7 +1822,8 @@ Common::Error Ultima8Engine::loadGameStream(Common::SeekableReadStream *stream) 
 	ok &= (ds->pos() == ds->size() && !ds->eos());
 	totalok &= ok;
 	debug(1, "WORLD: %s", (ok ? "ok" : "failed"));
-	if (!ok) message += "WORLD: failed\n";
+	if (!ok)
+		message += "WORLD: failed\n";
 	delete ds;
 
 	ds = sg->getDataSource("CURRENTMAP");
@@ -1818,7 +1831,8 @@ Common::Error Ultima8Engine::loadGameStream(Common::SeekableReadStream *stream) 
 	ok &= (ds->pos() == ds->size() && !ds->eos());
 	totalok &= ok;
 	debug(1, "CURRENTMAP: %s", (ok ? "ok" : "failed"));
-	if (!ok) message += "CURRENTMAP: failed\n";
+	if (!ok)
+		message += "CURRENTMAP: failed\n";
 	delete ds;
 
 	ds = sg->getDataSource("OBJECTS");
@@ -1826,7 +1840,8 @@ Common::Error Ultima8Engine::loadGameStream(Common::SeekableReadStream *stream) 
 	ok &= (ds->pos() == ds->size() && !ds->eos());
 	totalok &= ok;
 	debug(1, "OBJECTS: %s", (ok ? "ok" : "failed"));
-	if (!ok) message += "OBJECTS: failed\n";
+	if (!ok)
+		message += "OBJECTS: failed\n";
 	delete ds;
 
 	ds = sg->getDataSource("MAPS");
@@ -1834,7 +1849,8 @@ Common::Error Ultima8Engine::loadGameStream(Common::SeekableReadStream *stream) 
 	ok &= (ds->pos() == ds->size() && !ds->eos());
 	totalok &= ok;
 	debug(1, "MAPS: %s", (ok ? "ok" : "failed"));
-	if (!ok) message += "MAPS: failed\n";
+	if (!ok)
+		message += "MAPS: failed\n";
 	delete ds;
 
 	// Reset mouse cursor
@@ -1875,8 +1891,7 @@ void Ultima8Engine::setError(Common::Error &error) {
 }
 
 Gump *Ultima8Engine::getGump(uint16 gumpid) {
-	return dynamic_cast<Gump *>(ObjectManager::get_instance()->
-		getObject(gumpid));
+	return dynamic_cast<Gump *>(ObjectManager::get_instance()->getObject(gumpid));
 }
 
 void Ultima8Engine::addGump(Gump *gump) {
@@ -1886,9 +1901,9 @@ void Ultima8Engine::addGump(Gump *gump) {
 	assert(_desktopGump);
 
 	if (dynamic_cast<ShapeViewerGump *>(gump) || dynamic_cast<MiniMapGump *>(gump) ||
-		dynamic_cast<MessageBoxGump *>(gump)// ||
-		//(_fontOverrides && (dynamic_cast<BarkGump *>(gump) ||
-		//                dynamic_cast<AskGump *>(gump)))
+		dynamic_cast<MessageBoxGump *>(gump) // ||
+											 //(_fontOverrides && (dynamic_cast<BarkGump *>(gump) ||
+											 //                dynamic_cast<AskGump *>(gump)))
 	) {
 		_desktopGump->AddChild(gump);
 	} else if (dynamic_cast<GameMapGump *>(gump)) {
@@ -1976,7 +1991,7 @@ bool Ultima8Engine::load(Common::ReadStream *rs, uint32 version) {
 		warning("No AvatarMoverProcess.  Corrupt savegame?");
 		return false;
 	}
-	if (_saveCount > 1024*1024) {
+	if (_saveCount > 1024 * 1024) {
 		warning("Improbable savecount %d.  Corrupt savegame?", _saveCount);
 		return false;
 	}
@@ -1992,7 +2007,6 @@ uint32 Ultima8Engine::I_avatarCanCheat(const uint8 * /*args*/,
 									   unsigned int /*argsize*/) {
 	return Ultima8Engine::get_instance()->areCheatsEnabled() ? 1 : 0;
 }
-
 
 uint32 Ultima8Engine::I_makeAvatarACheater(const uint8 * /*args*/,
 										   unsigned int /*argsize*/) {

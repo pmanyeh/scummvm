@@ -87,6 +87,9 @@ protected:
 	/// Subtitles, by frame number.  Only used for Crusader movies.
 	Common::HashMap<int, Common::String> _subtitles;
 
+	/// Canonical movie ID (uppercase stem, e.g. "01A", "ANIM01") for localization lookup.
+	Common::String _movieId;
+
 	/// Last widget used for displaying subtitles.
 	uint16 _subtitleWidget;
 

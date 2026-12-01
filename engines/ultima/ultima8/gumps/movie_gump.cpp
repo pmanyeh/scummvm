@@ -43,6 +43,7 @@
 #include "ultima/ultima8/gumps/gump_notify_process.h"
 #include "ultima/ultima8/gumps/cru_status_gump.h"
 #include "ultima/ultima8/gumps/widgets/text_widget.h"
+#include "ultima/ultima8/misc/localization.h"
 
 namespace Ultima {
 namespace Ultima8 {
@@ -77,7 +78,8 @@ static Common::String _fixCrusaderMovieName(const Common::String &s) {
 	return s;
 }
 
-static Common::SeekableReadStream *_tryLoadCruMovieFile(const Common::String &filename, const char *extn) {
+static Common::SeekableReadStream *_tryLoadCruMovieFile(const Common::String &filename, const char *extn,
+                                                        Common::String *resolvedStem = nullptr) {
 	const Common::String path = Common::String::format("flics/%s.%s", filename.c_str(), extn);
 	auto *rs = new Common::File();
 	if (!rs->open(path.c_str())) {
@@ -87,6 +89,13 @@ static Common::SeekableReadStream *_tryLoadCruMovieFile(const Common::String &fi
 			delete rs;
 			return nullptr;
 		}
+		if (resolvedStem) {
+			*resolvedStem = "0" + filename;
+			resolvedStem->toUppercase();
+		}
+	} else if (resolvedStem) {
+		*resolvedStem = filename;
+		resolvedStem->toUppercase();
 	}
 	return rs;
 }
@@ -100,11 +109,12 @@ static Common::SeekableReadStream *_tryLoadCruAVI(const Common::String &filename
 
 // Convenience function that tries to open both TXT (No Remorse)
 // and IFF (No Regret) subtitle formats.
-static Common::SeekableReadStream *_tryLoadCruSubtitle(const Common::String &filename) {
-	Common::SeekableReadStream *txtfile = _tryLoadCruMovieFile(filename, "txt");
+static Common::SeekableReadStream *_tryLoadCruSubtitle(const Common::String &filename,
+                                                       Common::String *resolvedStem = nullptr) {
+	Common::SeekableReadStream *txtfile = _tryLoadCruMovieFile(filename, "txt", resolvedStem);
 	if (txtfile)
 		return txtfile;
-	return _tryLoadCruMovieFile(filename, "iff");
+	return _tryLoadCruMovieFile(filename, "iff", resolvedStem);
 }
 
 
@@ -173,14 +183,28 @@ void MovieGump::run() {
 				TextWidget *subtitle = dynamic_cast<TextWidget *>(getGump(_subtitleWidget));
 				if (subtitle)
 					subtitle->Close();
-				// Create a new TextWidget. No Regret uses font 3
-				int subtitle_font = GAME_IS_REMORSE ? 4 : 3;
-				TextWidget *widget = new TextWidget(0, 0, _subtitles[f], true, subtitle_font, 640, 10);
-				widget->InitGump(this);
-				widget->setRelativePosition(BOTTOM_CENTER, 0, -10);
-				// Subtitles should be white.
-				widget->setBlendColour(TEX32_PACK_RGBA(0xFF, 0xFF, 0xFF, 0xFF));
-				_subtitleWidget = widget->getObjId();
+				_subtitleWidget = 0;
+
+				const Common::String &rawSub = _subtitles[f];
+				if (!rawSub.empty()) {
+					Localization *l10n = Localization::get_instance();
+					Common::String displaySub = (l10n && l10n->isActive() && !_movieId.empty())
+					                            ? l10n->translateMovie(_movieId, f, rawSub)
+					                            : rawSub;
+					// Create a new TextWidget. No Regret uses font 3
+					int subtitle_font = GAME_IS_REMORSE ? 4 : 3;
+					bool localized = l10n && l10n->isActive();
+					TextWidget *widget = localized
+						? new TextWidget(0, 0, displaySub, true, subtitle_font, 580, 0, Font::TEXT_CENTER)
+						: new TextWidget(0, 0, displaySub, true, subtitle_font, 640, 10);
+					widget->InitGump(this);
+					widget->setRelativePosition(BOTTOM_CENTER, 0, -10);
+					// Original bitmap fonts 3/4 are black and tinted white via FadedBlit;
+					// localized CJK fonts are already white with proper alpha antialiasing.
+					if (!localized)
+						widget->setBlendColour(TEX32_PACK_RGBA(0xFF, 0xFF, 0xFF, 0xFF));
+					_subtitleWidget = widget->getObjId();
+				}
 			}
 		}
 		_lastFrameNo = frameno;
@@ -212,9 +236,9 @@ void MovieGump::PaintThis(RenderSurface *surf, int32 lerp_factor, bool scaled) {
 			Common::Rect32 screendims = surf->getSurfaceDims();
 			surf->fill32(TEX32_PACK_RGB(0, 0, 0),
 						 screendims.width() / 2 - 300 - screendims.left,
-						 y - 3,
+						 y + textdims.top - 3,
 						 600,
-						 textdims.height() + 5);
+						 textdims.height() + 6);
 		}
 	}
 
@@ -282,7 +306,10 @@ ProcId MovieGump::U8MovieViewer(Common::SeekableReadStream *rs, bool fade, bool 
 	}
 
 	gump->setRelativePosition(CENTER);
-	gump->loadSubtitles(_tryLoadCruSubtitle(fname));
+	Common::String resolvedStem;
+	Common::SeekableReadStream *subRs = _tryLoadCruSubtitle(fname, &resolvedStem);
+	gump->_movieId = resolvedStem;
+	gump->loadSubtitles(subRs);
 	return gump;
 }
 

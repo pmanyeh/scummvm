@@ -31,6 +31,8 @@
 #include "ultima/ultima8/gfx/gump_shape_archive.h"
 #include "ultima/ultima8/gfx/shape.h"
 #include "ultima/ultima8/gfx/shape_frame.h"
+#include "ultima/ultima8/misc/localization.h"
+#include "ultima/ultima8/ultima8.h"
 #include "ultima/ultima8/usecode/uc_machine.h"
 
 namespace Ultima {
@@ -43,11 +45,28 @@ static const int COMPUTER_GUMP_SHAPE = 30;
 static const int COMPUTER_GUMP_SOUND = 0x33;
 static const int MAX_LINE_LEN = 19;
 
-static const int TEXT_XOFF = 41;
+static const int TEXT_XOFF = 44;
 static const int TEXT_YOFF = 38;
+static const int COMPUTER_TEXT_WIDTH = 164;
+static const int COMPUTER_TEXT_HEIGHT = 145;
+
+static uint32 utf8NextOffset(const Common::String &s, uint32 pos) {
+	if (pos >= s.size())
+		return s.size();
+	uint8 c = static_cast<uint8>(s[pos]);
+	uint32 step = 1;
+	if (c >= 0xC2 && c <= 0xDF)
+		step = 2;
+	else if (c >= 0xE0 && c <= 0xEF)
+		step = 3;
+	else if (c >= 0xF0 && c <= 0xF4)
+		step = 4;
+	return MIN<uint32>(pos + step, s.size());
+}
 
 ComputerGump::ComputerGump()
-	: ModalGump(), _curTextLine(0), _charOff(0), _nextCharTick(0), _paused(false), _curDisplayLine(0), _tick(0) {
+	: ModalGump(), _curTextLine(0), _charOff(0), _nextCharTick(0), _paused(false), _curDisplayLine(0), _tick(0),
+	  _utf8(false), _highResText(false), _lineHeight(9), _maxDisplayLines(ARRAYSIZE(_renderedLines)), _botYOff(0) {
 	for (int i = 0; i < ARRAYSIZE(_renderedLines); i++) {
 		_renderedLines[i] = nullptr;
 	}
@@ -55,9 +74,64 @@ ComputerGump::ComputerGump()
 
 ComputerGump::ComputerGump(const Common::String &msg) :
 	ModalGump(0, 0, 100, 100), _curTextLine(0), _curDisplayLine(0),
-	_charOff(0), _nextCharTick(0), _paused(false), _tick(0) {
+	_charOff(0), _nextCharTick(0), _paused(false), _tick(0),
+	_utf8(false), _highResText(false), _lineHeight(9), _maxDisplayLines(ARRAYSIZE(_renderedLines)), _botYOff(0) {
 	for (int i = 0; i < ARRAYSIZE(_renderedLines); i++) {
 		_renderedLines[i] = nullptr;
+	}
+
+	Font *font = FontManager::get_instance()->getGameFont(COMPUTER_FONT, true, true);
+	_utf8 = font && font->isUTF8();
+	_highResText = _utf8 && font->isHighRes();
+
+	if (_utf8) {
+		Ultima8Engine *engine = Ultima8Engine::get_instance();
+		int32 maxW = _highResText ? engine->gameToHDX(COMPUTER_TEXT_WIDTH) : COMPUTER_TEXT_WIDTH;
+		int32 fontH = font->getHeight();
+		int32 lineH = font->getBaselineSkip();
+		int32 gameLineH = _highResText ? engine->hdToGameY(lineH) : lineH;
+		_lineHeight = MAX<int>(12, gameLineH);
+		_maxDisplayLines = CLIP<uint32>(COMPUTER_TEXT_HEIGHT / _lineHeight, 4, ARRAYSIZE(_renderedLines));
+
+		// Split on '^' explicit line breaks, then wrap each paragraph by actual font width
+		// while preserving '*' pause markers (same 1-byte width as space when measuring).
+		uint32 pStart = 0;
+		while (pStart <= msg.size()) {
+			size_t caret = msg.find('^', pStart);
+			Common::String para = (caret == Common::String::npos)
+			                      ? msg.substr(pStart)
+			                      : msg.substr(pStart, caret - pStart);
+			if (para.empty()) {
+				_textLines.push_back("");
+			} else {
+				Common::String meas = para;
+				for (uint32 k = 0; k < meas.size(); k++) {
+					if (meas[k] == '*')
+						meas.setChar(' ', k);
+				}
+				uint32 pos = 0;
+				while (pos < para.size()) {
+					int32 tw = 0, th = 0;
+					unsigned int remaining = 0;
+					font->getTextSize(meas.substr(pos), tw, th, remaining,
+					                  maxW, fontH, Font::TEXT_LEFT, false, false);
+					if (remaining == 0 || pos + remaining >= para.size()) {
+						_textLines.push_back(para.substr(pos));
+						break;
+					}
+					// Safety: avoid zero progress
+					uint32 adv = remaining;
+					_textLines.push_back(para.substr(pos, adv));
+					pos += adv;
+					while (pos < para.size() && para[pos] == ' ')
+						pos++;
+				}
+			}
+			if (caret == Common::String::npos)
+				break;
+			pStart = caret + 1;
+		}
+		return;
 	}
 
 	// Split the string on ^ or flow to 20 char lines.
@@ -118,13 +192,10 @@ void ComputerGump::InitGump(Gump *newparent, bool take_focus) {
 	_dims.setWidth(topFrame->_width);
 	_dims.setHeight(topFrame->_height + botFrame->_height);
 
-	Gump *topGump = new Gump(0, 0, topFrame->_width, topFrame->_height);
-	topGump->SetShape(shape, 0);
-	topGump->InitGump(this, false);
-	Gump *botGump = new Gump(0, topFrame->_height, botFrame->_width, botFrame->_height);
-	botGump->SetShape(shape, 1);
-	botGump->InitGump(this, false);
-
+	// Paint the monitor frames in PaintThis rather than child gumps so
+	// Gump::Paint saves HD text occlusion after the CRT background is drawn.
+	SetShape(shape, 0);
+	_botYOff = topFrame->_height;
 }
 
 void ComputerGump::run() {
@@ -146,7 +217,12 @@ void ComputerGump::run() {
 
 
 bool ComputerGump::nextChar() {
-	Font *computerfont = FontManager::get_instance()->getGameFont(COMPUTER_FONT, true);
+	Font *computerfont = FontManager::get_instance()->getGameFont(COMPUTER_FONT, true, true);
+
+	if (_curTextLine >= _textLines.size()) {
+		_paused = true;
+		return false;
+	}
 
 	if (_charOff >= _textLines[_curTextLine].size()) {
 		_curTextLine++;
@@ -162,8 +238,8 @@ bool ComputerGump::nextChar() {
 	_nextCharTick = _tick + 2;
 
 	Common::String display;
-	if (_curDisplayLine == ARRAYSIZE(_renderedLines) - 1) {
-		display = "<MORE>";
+	if (_curDisplayLine == _maxDisplayLines - 1) {
+		display = Localization::uiText("<MORE>", COMPUTER_FONT);
 		_paused = true;
 	} else {
 		const Common::String &curline = _textLines[_curTextLine];
@@ -172,7 +248,7 @@ bool ComputerGump::nextChar() {
 			_charOff++;
 			return false;
 		}
-		_charOff++;
+		_charOff = _utf8 ? utf8NextOffset(curline, _charOff) : (_charOff + 1);
 		for (uint32 i = 0; i < _charOff && i < curline.size(); i++) {
 			char next = curline[i];
 			if (next == '*')
@@ -195,11 +271,42 @@ bool ComputerGump::nextChar() {
 }
 
 
+void ComputerGump::PaintThis(RenderSurface *surf, int32 /*lerp_factor*/, bool /*scaled*/) {
+	if (_shape) {
+		surf->Paint(_shape, 0, 0, 0);
+		surf->Paint(_shape, 1, 0, _botYOff);
+	}
+}
+
 void ComputerGump::Paint(RenderSurface *surf, int32 lerp_factor, bool scaled) {
 	ModalGump::Paint(surf, lerp_factor, scaled);
-	for (int i = 0; i < ARRAYSIZE(_renderedLines); i++) {
+	if (scaled && _highResText)
+		return;
+	int baseY = 0;
+	if (_utf8) {
+		Font *font = FontManager::get_instance()->getGameFont(COMPUTER_FONT, true, false);
+		if (font)
+			baseY = font->getBaseline();
+	}
+	for (uint32 i = 0; i < _maxDisplayLines; i++) {
 		if (_renderedLines[i] != nullptr)
-			_renderedLines[i]->draw(surf, _x + TEXT_XOFF, _y + TEXT_YOFF + i * 9);
+			_renderedLines[i]->draw(surf, _x + TEXT_XOFF, _y + TEXT_YOFF + i * _lineHeight + baseY);
+	}
+}
+
+void ComputerGump::PaintComposited(RenderSurface *surf, int32 lerp_factor, int32 sx, int32 sy) {
+	if (!_highResText)
+		return;
+	Font *font = FontManager::get_instance()->getGameFont(COMPUTER_FONT, true, true);
+	int baseY = font ? font->getBaseline() : 0;
+	int32 x = 0, y = 0;
+	GumpToScreenSpace(x, y, ROUND_BOTTOMRIGHT);
+	for (uint32 i = 0; i < _maxDisplayLines; i++) {
+		if (_renderedLines[i] != nullptr) {
+			int32 dx = ScaleCoord(x + TEXT_XOFF, sx);
+			int32 dy = ScaleCoord(y + TEXT_YOFF + i * _lineHeight, sy) + baseY;
+			_renderedLines[i]->draw(surf, dx, dy);
+		}
 	}
 }
 
@@ -207,7 +314,8 @@ void ComputerGump::nextScreen() {
 	_nextCharTick = 0;
 	_charOff = 0;
 	_paused = false;
-	_curTextLine++;
+	if (!_utf8)
+		_curTextLine++;
 	_curDisplayLine = 0;
 
 	for (int i = 0; i < ARRAYSIZE(_renderedLines); i++) {
@@ -252,7 +360,10 @@ bool ComputerGump::OnKeyDown(int key, int mod) {
 uint32 ComputerGump::I_readComputer(const uint8 *args, unsigned int /*argsize*/) {
 	ARG_STRING(str);
 
-	Gump *gump = new ComputerGump(str);
+	Localization *l10n = Localization::get_instance();
+	Common::String display = (l10n && l10n->isActive()) ? l10n->translateComputer(str) : str;
+
+	Gump *gump = new ComputerGump(display);
 	gump->InitGump(0);
 	gump->setRelativePosition(CENTER);
 

@@ -496,10 +496,10 @@ bool GameData::setupCrusaderCJKOverrides() {
 		int border;
 	};
 	const CruFontSpec specs[] = {
-		{  3, subSize,    0xFFFFFF, 1 }, // Regret FMV subtitles
-		{  4, subSize,    0xFFFFFF, 1 }, // Remorse FMV subtitles
+		{  3, subSize,    0xFFFFFF, 0 }, // Regret FMV subtitles (on solid black bar)
+		{  4, subSize,    0xFFFFFF, 0 }, // Remorse FMV subtitles (on solid black bar)
 		{  6, compSize,   0x20E030, 0 }, // ComputerGump & WeaselGump (CRT green)
-		{ 13, pickupSize, 0xFF3030, 1 }, // CruPickupGump item name (red)
+		{ 13, pickupSize, 0xFF3030, 0 }, // CruPickupGump item name (red on dark translucent bar)
 	};
 
 	FontManager *fontmanager = FontManager::get_instance();

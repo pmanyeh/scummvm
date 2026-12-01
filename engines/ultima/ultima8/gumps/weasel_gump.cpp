@@ -35,6 +35,9 @@
 #include "ultima/ultima8/audio/audio_process.h"
 #include "ultima/ultima8/world/get_object.h"
 #include "ultima/ultima8/world/item_factory.h"
+#include "ultima/ultima8/gfx/fonts/font.h"
+#include "ultima/ultima8/gfx/fonts/font_manager.h"
+#include "ultima/ultima8/misc/localization.h"
 
 namespace Ultima {
 namespace Ultima8 {
@@ -413,7 +416,8 @@ void WeaselGump::checkBuyMore() {
 void WeaselGump::setYesNoQuestion(const Common::String &msg) {
 	browsingMode(false);
 	_closeIfExists(_ui->FindGump(&FindByIndex<kTxtQuestion>));
-	TextWidget *textWidget = new TextWidget(30, 100, msg, true, WEASEL_FONT, 150);
+	Common::String display = Localization::uiText(msg, WEASEL_FONT);
+	TextWidget *textWidget = new TextWidget(30, 100, display, true, WEASEL_FONT, 150);
 	textWidget->InitGump(_ui);
 	textWidget->SetIndex(kTxtQuestion);
 }
@@ -502,7 +506,11 @@ void WeaselGump::updateItemDisplay() {
 	_closeIfExists(_ui->FindGump(&FindByIndex<kTxtItemOwned>));
 	_closeIfExists(_ui->FindGump(&FindByIndex<kIconItem>));
 
-	Common::String credstr = Common::String::format("Credits:%d", _credits);
+	Font *font = FontManager::get_instance()->getGameFont(WEASEL_FONT, true, true);
+	int rowStep = (font && font->isUTF8()) ? 12 : 10;
+
+	Localization *l10n = Localization::get_instance();
+	Common::String credstr = Localization::uiText(Common::String::format("Credits:%d", _credits), WEASEL_FONT);
 	TextWidget *textWidget = new TextWidget(30, 57, credstr, true, WEASEL_FONT);
 	textWidget->InitGump(_ui);
 	textWidget->SetIndex(kTxtCredits);
@@ -515,8 +523,8 @@ void WeaselGump::updateItemDisplay() {
 	icon->InitGump(_ui, false);
 	icon->SetIndex(kIconItem);
 
-	Common::String coststr = Common::String::format("Cost:%d", _curItemCost);
-	Common::String purchstr = Common::String::format("Purchased:%02d", purchasedCount(_curItemShape));
+	Common::String coststr = Localization::uiText(Common::String::format("Cost:%d", _curItemCost), WEASEL_FONT);
+	Common::String purchstr = Localization::uiText(Common::String::format("Purchased:%02d", purchasedCount(_curItemShape)), WEASEL_FONT);
 
 	MainActor *av = getMainActor();
 	const Item *item = av->getFirstItemWithShape(_curItemShape, true);
@@ -528,18 +536,22 @@ void WeaselGump::updateItemDisplay() {
 			count = item->getQuality();
 		}
 	}
-	Common::String ownedstr = Common::String::format("Owned:%02d", count);
+	Common::String ownedstr = Localization::uiText(Common::String::format("Owned:%02d", count), WEASEL_FONT);
+	Common::String itemName = (l10n && l10n->isActive())
+	                          ? l10n->translateWeapon(shapeinfo->_weaponInfo->_name)
+	                          : shapeinfo->_weaponInfo->_name;
 
-	TextWidget *nametxt = new TextWidget(27, 161, shapeinfo->_weaponInfo->_name, true, WEASEL_FONT);
+	int baseRowY = (rowStep > 10 ? 156 : 161);
+	TextWidget *nametxt = new TextWidget(27, baseRowY, itemName, true, WEASEL_FONT);
 	nametxt->InitGump(_ui, false);
 	nametxt->SetIndex(kTxtItemName);
-	TextWidget *costtxt = new TextWidget(27, 171, coststr, true, WEASEL_FONT);
+	TextWidget *costtxt = new TextWidget(27, baseRowY + rowStep, coststr, true, WEASEL_FONT);
 	costtxt->InitGump(_ui, false);
 	costtxt->SetIndex(kTxtItemCost);
-	TextWidget *purchtxt = new TextWidget(27, 181, purchstr, true, WEASEL_FONT);
+	TextWidget *purchtxt = new TextWidget(27, baseRowY + rowStep * 2, purchstr, true, WEASEL_FONT);
 	purchtxt->InitGump(_ui, false);
 	purchtxt->SetIndex(kTxtItemPurch);
-	TextWidget *ownedtxt = new TextWidget(27, 191, ownedstr, true, WEASEL_FONT);
+	TextWidget *ownedtxt = new TextWidget(27, baseRowY + rowStep * 3, ownedstr, true, WEASEL_FONT);
 	ownedtxt->InitGump(_ui, false);
 	ownedtxt->SetIndex(kTxtItemOwned);
 }

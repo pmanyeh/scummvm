@@ -51,6 +51,10 @@ public:
 	void run() override;
 
 	void Paint(RenderSurface *, int32 lerp_factor, bool scaled) override;
+	void PaintThis(RenderSurface *surf, int32 lerp_factor, bool scaled) override;
+	void PaintComposited(RenderSurface *surf, int32 lerp_factor, int32 sx, int32 sy) override;
+	bool hasHighResText() const override { return _highResText; }
+	bool coversHighResText() const override { return true; }
 
 	INTRINSIC(I_readComputer);
 
@@ -83,6 +87,12 @@ private:
 
 	//! Whether display is currently paused waiting for input (with "MORE" at the bottom)
 	bool _paused;
+
+	bool _utf8;
+	bool _highResText;
+	int _lineHeight;
+	uint32 _maxDisplayLines;
+	int32 _botYOff;
 };
 
 } // End of namespace Ultima8

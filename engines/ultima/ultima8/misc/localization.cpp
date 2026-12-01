@@ -304,12 +304,15 @@ Common::String Localization::translateComputer(const Common::String &source) con
 		Common::String out = translate("datalink", hdrStr);
 		bool anyHit = (out != hdrStr);
 		Common::String rest = source.substr(hdrLen);
-		// Remorse separates bullets with "^)", Regret uses "^^" or "^)"
-		const char *delim = rest.contains("^)") ? "^)" : "^^";
+		// Remorse separates bullets with "^)", Regret uses "^"
+		const char *delim = rest.contains("^)") ? "^)" : "^";
 		size_t dlen = strlen(delim);
 		size_t pos = 0;
 		while (pos < rest.size()) {
-			size_t next = rest.find(delim, pos + (pos == 0 && rest.hasPrefix(delim) ? dlen : 0));
+			size_t searchFrom = pos;
+			if (rest.size() - pos >= dlen && !strncmp(rest.c_str() + pos, delim, dlen))
+				searchFrom += dlen;
+			size_t next = rest.find(delim, searchFrom);
 			Common::String seg = (next == Common::String::npos) ? rest.substr(pos) : rest.substr(pos, next - pos);
 			Common::String segTr = translate("datalink", seg);
 			if (segTr != seg)

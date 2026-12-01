@@ -29,6 +29,10 @@
 #include "ultima/ultima8/gfx/shape_frame.h"
 #include "ultima/ultima8/world/actors/main_actor.h"
 #include "ultima/ultima8/gumps/widgets/text_widget.h"
+#include "ultima/ultima8/gfx/fonts/font.h"
+#include "ultima/ultima8/gfx/fonts/font_manager.h"
+#include "ultima/ultima8/misc/localization.h"
+#include "ultima/ultima8/ultima8.h"
 
 namespace Ultima {
 namespace Ultima8 {
@@ -97,20 +101,39 @@ void CruPickupGump::InitGump(Gump *newparent, bool take_focus) {
 		return;
 	}
 
+	Localization *l10n = Localization::get_instance();
+	Common::String displayName = (l10n && l10n->isActive()) ? l10n->translateWeapon(_itemName) : _itemName;
+
+	int numTiles = 5;
+	int textY = bgframe->_height / 2 - 5;
+	Font *itemFont = FontManager::get_instance()->getGameFont(ITEM_TEXT_FONT, true, true);
+	if (itemFont && itemFont->isUTF8()) {
+		int32 tw = 0, th = 0;
+		unsigned int rem = 0;
+		itemFont->getTextSize(displayName, tw, th, rem);
+		int32 gameW = itemFont->isHighRes() ? Ultima8Engine::get_instance()->hdToGameX(tw) : tw;
+		int32 gameH = itemFont->isHighRes() ? Ultima8Engine::get_instance()->hdToGameY(th) : th;
+		int needed = (ITEM_AREA_WIDTH + gameW + 10 + bgframe->_width - 1) / bgframe->_width;
+		if (needed > numTiles)
+			numTiles = needed;
+		// TextWidget compensates for font baseline via _dims.top = -baseline,
+		// so its y coordinate is already the top of the rendered text.
+		textY = (bgframe->_height - gameH) / 2;
+	}
+
 	// Paint a semi-transparent background
 	const FrameID bfgrameid(GameData::GUMPS, PICKUP_GUMP_SHAPE, 0);
-	// TODO: The game uses a variable number of these depending on the text length
-	// For now 5 is ok.
-	for (int i = 0; i < 5; i++) {
+	for (int i = 0; i < numTiles; i++) {
 		Gump *gump = new TranslucentGump(i * bgframe->_width, 0, bgframe->_width, bgframe->_height);
 		gump->SetShape(bfgrameid, false);
 		gump->InitGump(this, false);
 	}
-	_dims.setWidth(bgframe->_width * 5);
+	_dims.setWidth(bgframe->_width * numTiles);
 	_dims.setHeight(bgframe->_height);
 
-	// Paint the item name text
-	TextWidget *text = new TextWidget(ITEM_AREA_WIDTH, bgframe->_height / 2 - 5, _itemName, true, ITEM_TEXT_FONT);
+	// Paint the item name text (save original English in case saved while shown)
+	TextWidget *text = new TextWidget(ITEM_AREA_WIDTH, textY, displayName, true, ITEM_TEXT_FONT);
+	text->setSaveText(_itemName);
 	text->InitGump(this, false);
 
 	// Paint the count if needed
