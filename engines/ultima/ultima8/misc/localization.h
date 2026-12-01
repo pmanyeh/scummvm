@@ -99,6 +99,14 @@ public:
 	//! Display text for a conversation answer
 	Common::String translateAnswer(uint16 classId, const Common::String &source) const;
 
+	//! Display text for a Crusader FMV subtitle cue (normalizes trailing CR/LF)
+	Common::String translateMovie(const Common::String &movieId, int frameNo,
+	                              const Common::String &source) const;
+	//! Display text for a Crusader computer terminal or DataLink screen
+	Common::String translateComputer(const Common::String &source) const;
+	//! Display text for a Crusader weapon/item name (pickup banner & Weasel shop)
+	Common::String translateWeapon(const Common::String &name) const;
+
 	/**
 	 * Display text for an engine string ("ui" context) drawn with the given
 	 * game font. English if there is no translation or the font cannot

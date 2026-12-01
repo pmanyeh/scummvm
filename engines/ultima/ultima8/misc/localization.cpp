@@ -25,6 +25,7 @@
 #include "common/textconsole.h"
 
 #include "ultima/ultima.h"
+#include "ultima/ultima8/ultima8.h"
 #include "ultima/ultima8/misc/localization.h"
 #include "ultima/ultima8/world/item.h"
 #include "ultima/ultima8/games/game_data.h"
@@ -107,7 +108,7 @@ void Localization::configure(bool supportedGame) {
 	if (!language.empty() && !supportedGame) {
 		// only an explicit setting is worth a warning
 		if (requested)
-			warning("[U8-L10N] localization %s is only available for the English version of Ultima VIII",
+			warning("[U8-L10N] localization %s is only available for English Ultima VIII / Crusader",
 			        language.c_str());
 		language.clear();
 	}
@@ -118,8 +119,11 @@ void Localization::configure(bool supportedGame) {
 	Common::String file;
 	if (!language.empty()) {
 		file = ConfMan.get("localization_file");
-		if (file.empty())
-			file = "u8_" + language + ".mo";
+		if (file.empty()) {
+			const char *prefix = GAME_IS_REMORSE ? "remorse_"
+			                   : (GAME_IS_REGRET ? "regret_" : "u8_");
+			file = Common::String(prefix) + language + ".mo";
+		}
 	}
 
 	if (language == _language && file == _file)
@@ -260,6 +264,72 @@ Common::String Localization::translateCallSite(const char *kind, const Common::S
 
 Common::String Localization::translateAnswer(uint16 classId, const Common::String &source) const {
 	return translate(TranslationCatalog::askContext(classId), source);
+}
+
+Common::String Localization::translateMovie(const Common::String &movieId, int frameNo,
+                                            const Common::String &source) const {
+	if (!isActive() || source.empty())
+		return source;
+	// Normalize trailing CR/LF (e.g. No Regret 01I:488)
+	Common::String clean = source;
+	while (!clean.empty() && (clean.lastChar() == '\r' || clean.lastChar() == '\n'))
+		clean.deleteLastChar();
+	if (clean.empty())
+		return source;
+	Common::String ctx = TranslationCatalog::movieContext(movieId, frameNo);
+	Common::String translated = translate(ctx, clean);
+	return translated != clean ? translated : source;
+}
+
+Common::String Localization::translateComputer(const Common::String &source) const {
+	if (!isActive() || source.empty())
+		return source;
+	// 1. Exact or {num} template match in "computer" context
+	Common::String translated;
+	if (_catalog.lookup("computer", source, translated) == TranslationCatalog::kHit) {
+		debugC(1, kDebugLocalization, "[U8-L10N] computer HIT");
+		return translated;
+	}
+	// 2. Dynamic DataLink objective list: split header + objective items and look up in "datalink"
+	static const char *const kRemorseHeader = "MISSION OBJECTIVES:^*";
+	static const char *const kRegretHeader = "MISSION OBJECTIVE:^------------------^^";
+	const char *header = nullptr;
+	if (source.hasPrefix(kRemorseHeader))
+		header = kRemorseHeader;
+	else if (source.hasPrefix(kRegretHeader))
+		header = kRegretHeader;
+	if (header) {
+		size_t hdrLen = strlen(header);
+		Common::String hdrStr(header);
+		Common::String out = translate("datalink", hdrStr);
+		bool anyHit = (out != hdrStr);
+		Common::String rest = source.substr(hdrLen);
+		// Remorse separates bullets with "^)", Regret uses "^^" or "^)"
+		const char *delim = rest.contains("^)") ? "^)" : "^^";
+		size_t dlen = strlen(delim);
+		size_t pos = 0;
+		while (pos < rest.size()) {
+			size_t next = rest.find(delim, pos + (pos == 0 && rest.hasPrefix(delim) ? dlen : 0));
+			Common::String seg = (next == Common::String::npos) ? rest.substr(pos) : rest.substr(pos, next - pos);
+			Common::String segTr = translate("datalink", seg);
+			if (segTr != seg)
+				anyHit = true;
+			out += segTr;
+			if (next == Common::String::npos)
+				break;
+			pos = next;
+		}
+		if (anyHit)
+			return out;
+	}
+	debugC(1, kDebugLocalization, "[U8-L10N] computer MISS");
+	return source;
+}
+
+Common::String Localization::translateWeapon(const Common::String &name) const {
+	if (!isActive() || name.empty())
+		return name;
+	return translate("weapon", name);
 }
 
 Common::String Localization::translateUI(const Common::String &english, int fontnum) const {

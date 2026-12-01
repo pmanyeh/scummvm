@@ -951,7 +951,7 @@ bool Ultima8Engine::getHDTextSize(int width, int height, int &hdWidth, int &hdHe
 	// The game keeps its resolution; only text in high-res fonts (the
 	// localized CJK fonts) is drawn at the window resolution
 	ConfMan.registerDefault("hd_text", true);
-	if (!GAME_IS_U8 || !ConfMan.getBool("hd_text"))
+	if (!(GAME_IS_U8 || GAME_IS_CRUSADER) || !ConfMan.getBool("hd_text"))
 		return false;
 
 	// hd_text_size=WxH, or else as large as the window allows
@@ -1656,8 +1656,12 @@ void Ultima8Engine::applyGameSettings() {
 	bool fontAntialiasing = ConfMan.getBool("font_antialiasing");
 
 	const GameInfo *info = getGameInfo();
-	_localization->configure(info && info->_type == GameInfo::GAME_U8 &&
-	                         info->_language == GameInfo::GAMELANG_ENGLISH);
+	bool supportedL10n = info &&
+	                     (info->_type == GameInfo::GAME_U8 ||
+	                      info->_type == GameInfo::GAME_REMORSE ||
+	                      info->_type == GameInfo::GAME_REGRET) &&
+	                     info->_language == GameInfo::GAMELANG_ENGLISH;
+	_localization->configure(supportedL10n);
 	// The CJK font replaces the game fonts while localized; when that
 	// changes, start again from the original fonts.
 	Common::String localizationKey = _localization->wantsCJKFont() ? _localization->language() : "";

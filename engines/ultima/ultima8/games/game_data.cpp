@@ -406,6 +406,9 @@ void GameData::setupJPOverrides() {
 // Returns false, with the previous overrides restored, unless every listed
 // font could be replaced.
 bool GameData::setupCJKOverrides() {
+	if (GAME_IS_CRUSADER)
+		return setupCrusaderCJKOverrides();
+
 	Common::String file = ConfMan.hasKey("font_cjk_file") ? ConfMan.get("font_cjk_file") : "";
 	if (file.empty())
 		file = "Cubic_11.ttf";
@@ -466,6 +469,62 @@ bool GameData::setupCJKOverrides() {
 	for (int fontnum : replaced)
 		fontmanager->removeOverride(fontnum);
 	setupTTFOverrides("game", false);
+	return false;
+}
+
+// Replace Crusader's 4 text fonts (3/4 subtitles, 6 computer/Weasel, 13 pickup)
+// with a UTF-8 CJK vector font (default jf-openhuninn-2.1.ttf). Pure digit (12)
+// and English credits (16/17) fonts keep their original bitmaps.
+bool GameData::setupCrusaderCJKOverrides() {
+	Common::String file = ConfMan.hasKey("font_cjk_file") ? ConfMan.get("font_cjk_file") : "";
+	if (file.empty())
+		file = "jf-openhuninn-2.1.ttf";
+	const Common::Path filename(file);
+	bool antialiasing = !ConfMan.hasKey("font_cjk_antialiasing") || ConfMan.getBool("font_cjk_antialiasing");
+	int letterSpacing = ConfMan.hasKey("font_cjk_letter_spacing") ? ConfMan.getInt("font_cjk_letter_spacing") : 0;
+	int latinSpacing = ConfMan.hasKey("font_cjk_latin_spacing") ? ConfMan.getInt("font_cjk_latin_spacing") : 1;
+	int lineSpacing = ConfMan.hasKey("font_cjk_line_spacing") ? ConfMan.getInt("font_cjk_line_spacing") : 0;
+
+	int subSize = ConfMan.hasKey("font_cjk_subtitle_size") ? ConfMan.getInt("font_cjk_subtitle_size") : 16;
+	int compSize = ConfMan.hasKey("font_cjk_computer_size") ? ConfMan.getInt("font_cjk_computer_size") : 11;
+	int pickupSize = ConfMan.hasKey("font_cjk_pickup_size") ? ConfMan.getInt("font_cjk_pickup_size") : 12;
+
+	struct CruFontSpec {
+		int fontnum;
+		int pointsize;
+		uint32 colour;
+		int border;
+	};
+	const CruFontSpec specs[] = {
+		{  3, subSize,    0xFFFFFF, 1 }, // Regret FMV subtitles
+		{  4, subSize,    0xFFFFFF, 1 }, // Remorse FMV subtitles
+		{  6, compSize,   0x20E030, 0 }, // ComputerGump & WeaselGump (CRT green)
+		{ 13, pickupSize, 0xFF3030, 1 }, // CruPickupGump item name (red)
+	};
+
+	FontManager *fontmanager = FontManager::get_instance();
+	Common::Array<int> replaced;
+	bool ok = true;
+	for (const CruFontSpec &s : specs) {
+		if (!fontmanager->addCJKOverride(s.fontnum, filename, s.pointsize, s.colour, s.border,
+		                                 antialiasing, letterSpacing, latinSpacing, lineSpacing)) {
+			warning("[U8-L10N] failed to setup Crusader CJK font %s for font %d",
+			        filename.toString().c_str(), s.fontnum);
+			ok = false;
+			break;
+		}
+		replaced.push_back(s.fontnum);
+		if (Ultima8Engine::get_instance()->isHDText()) {
+			setupHDCJKOverride(s.fontnum, s.pointsize, s.colour, s.border,
+			                   letterSpacing, latinSpacing, lineSpacing, false);
+		}
+	}
+
+	if (ok)
+		return true;
+
+	for (int fontnum : replaced)
+		fontmanager->removeOverride(fontnum);
 	return false;
 }
 
@@ -634,7 +693,7 @@ void GameData::setupHDCJKOverride(int fontnum, int pointsize, uint32 col32, int 
 	                    ConfMan.getBool("font_cjk_hd_antialiasing");
 	int hdSize = (int)(hdFontSetting("font_cjk_hd_size", pointsize, useSettings) * sx + 0.5);
 	// a border of a whole game pixel looks too heavy
-	double borderSetting = hdFontSetting("font_cjk_hd_border", border * 0.5);
+	double borderSetting = hdFontSetting("font_cjk_hd_border", border * 0.5, useSettings);
 	int hdBorder = borderSetting > 0 ? MAX(1, (int)(borderSetting * sx + 0.5)) : 0;
 	int hdLetter = (int)(hdFontSetting("font_cjk_hd_letter_spacing", useSettings ? 0.3 : letterSpacing, useSettings) * sx + 0.5);
 	int hdLatin = (int)(hdFontSetting("font_cjk_hd_latin_spacing", useSettings ? 1 : latinSpacing, useSettings) * sx + 0.5);

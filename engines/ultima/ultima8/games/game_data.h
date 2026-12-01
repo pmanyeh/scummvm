@@ -119,6 +119,7 @@ private:
 	void setupTTFOverrides(const char *category, bool SJIS);
 	void setupJPOverrides();
 	bool setupCJKOverrides();
+	bool setupCrusaderCJKOverrides();
 	void setupCategoryFonts(const Common::HashMap<int, uint32> &colours,
 	                        const Common::HashMap<int, uint32> &borders);
 	void setupHDCJKOverride(int fontnum, int pointsize,

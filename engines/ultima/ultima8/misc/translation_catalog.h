@@ -98,6 +98,8 @@ public:
 	//! Context of a call site: kind is bark, book, scroll, grave or plaque
 	static Common::String callSiteContext(const char *kind, uint16 classId, uint16 ip);
 	static Common::String askContext(uint16 classId);
+	//! Context of a Crusader movie subtitle cue ("movie 01A:105")
+	static Common::String movieContext(const Common::String &movieId, int frameNo);
 
 	//! Parse a context and write it in canonical form ("bark 0402:0633")
 	static bool canonicalContext(const Common::String &context, Common::String &canonical);

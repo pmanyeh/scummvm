@@ -102,6 +102,24 @@ Common::String TranslationCatalog::askContext(uint16 classId) {
 	return Common::String::format("ask %04X", classId);
 }
 
+Common::String TranslationCatalog::movieContext(const Common::String &movieId, int frameNo) {
+	Common::String upper = movieId;
+	upper.toUppercase();
+	return Common::String::format("movie %s:%d", upper.c_str(), frameNo);
+}
+
+static bool isNumPlaceholder(const Common::String &name) {
+	if (name == "num")
+		return true;
+	if (!name.hasPrefix("num") || name.size() < 4 || name.size() > 5 || name[3] == '0')
+		return false;
+	for (uint i = 3; i < name.size(); i++) {
+		if (!Common::isDigit(name[i]))
+			return false;
+	}
+	return true;
+}
+
 Common::String TranslationCatalog::canonicalParam(const Common::String &name) {
 	uint16 value = 0;
 	if (name.hasPrefix("var") && name.size() <= 5 && parseHex(name.substr(3), value) && value <= 0xFF)
@@ -117,8 +135,28 @@ Common::String TranslationCatalog::canonicalParam(const Common::String &name) {
 
 bool TranslationCatalog::canonicalContext(const Common::String &context, Common::String &canonical) {
 	uint16 classId = 0, ip = 0;
-	if (context == "ui" || context == "term") {
+	if (context == "ui" || context == "term" ||
+	        context == "computer" || context == "datalink" || context == "weapon") {
 		canonical = context;
+		return true;
+	}
+	if (context.hasPrefix("movie ")) {
+		Common::String id = context.substr(6);
+		size_t colon = id.findFirstOf(':');
+		if (colon == Common::String::npos || colon == 0 || colon + 1 >= id.size())
+			return false;
+		Common::String flic = id.substr(0, colon);
+		Common::String frame = id.substr(colon + 1);
+		for (uint i = 0; i < flic.size(); i++) {
+			char c = flic[i];
+			if (!Common::isAlnum(c) && c != '_' && c != '-')
+				return false;
+		}
+		for (uint i = 0; i < frame.size(); i++) {
+			if (!Common::isDigit(frame[i]))
+				return false;
+		}
+		canonical = movieContext(flic, atoi(frame.c_str()));
 		return true;
 	}
 	static const char *const callSiteKinds[] = { "bark", "book", "scroll", "grave", "plaque" };
@@ -179,7 +217,7 @@ bool TranslationCatalog::placeholders(const Common::String &text, Common::Array<
 		if (end == Common::String::npos)
 			return false;
 		Common::String name = text.substr(pos + 1, end - pos - 1);
-		if (name != "name" && name != "num" && canonicalParam(name) != name)
+		if (name != "name" && !isNumPlaceholder(name) && canonicalParam(name) != name)
 			return false;
 		names.push_back(name);
 		pos = end + 1;
@@ -471,10 +509,12 @@ void TranslationCatalog::addEntry(const Common::String &key, const Common::Strin
 		return;
 	}
 
-	// A sentence template (a line, or an answer with the player's name):
+	// A sentence template (a line, answer, computer message, datalink or UI label):
 	// the translation must use the same placeholders
 	Common::Array<Common::String> sourceNames, translationNames;
-	bool isTemplate = (context.hasPrefix("bark ") || context.hasPrefix("ask ")) && source.contains('{');
+	bool isTemplate = (context.hasPrefix("bark ") || context.hasPrefix("ask ") ||
+	                   context == "computer" || context == "datalink" || context == "ui") &&
+	                  source.contains('{');
 	if (isTemplate) {
 		bool ok = placeholders(source, sourceNames) && placeholders(translation, translationNames);
 		for (uint i = 0; ok && i < sourceNames.size(); i++)
@@ -499,9 +539,11 @@ void TranslationCatalog::addEntry(const Common::String &key, const Common::Strin
 			t._literalLength -= sourceNames[i].size() + 2;
 		_templates[context].push_back(t);
 	}
-	// An answer is identified by its text, so a different text is simply
-	// another answer; only a call site can show unexpected text.
-	if (!context.hasPrefix("ask ") && !context.hasPrefix("param ") && context != "ui")
+	// Shared text-keyed contexts (answers, params, ui, Crusader computer/datalink/weapon)
+	// return kMiss rather than kSourceMismatch when an entry is absent.
+	if (!context.hasPrefix("ask ") && !context.hasPrefix("param ") &&
+	        context != "ui" && context != "computer" &&
+	        context != "datalink" && context != "weapon")
 		_barkContexts[context] = true;
 }
 
@@ -610,7 +652,10 @@ bool TranslationCatalog::lookupTemplate(const Common::String &context, const Com
 		return false;
 
 	// Parameters belong to the class ("bark CCCC:IIII", "ask CCCC")
-	Common::String paramPrefix = "param " + context.substr(context.findFirstOf(' ') + 1, 4) + ":";
+	size_t space = context.findFirstOf(' ');
+	Common::String paramPrefix = space != Common::String::npos
+	                             ? ("param " + context.substr(space + 1, 4) + ":")
+	                             : Common::String();
 
 	// If several templates match, the one with the most fixed text is the
 	// most specific ("{part1}of {part2}" vs "{part1}of {part2}with {num} uses")
@@ -630,7 +675,7 @@ bool TranslationCatalog::lookupTemplate(const Common::String &context, const Com
 	Common::Array<Common::String> names;
 	placeholders(best->_source, names);
 	for (uint i = 0; i < names.size(); i++) {
-		if (names[i] == "name" || names[i] == "num")
+		if (names[i] == "name" || isNumPlaceholder(names[i]) || paramPrefix.empty())
 			continue;
 		Common::String key = paramPrefix + names[i];
 		key += CONTEXT_SEPARATOR;
