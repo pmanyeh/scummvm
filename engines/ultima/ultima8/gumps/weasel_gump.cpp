@@ -24,8 +24,10 @@
 #include "ultima/ultima8/games/game_data.h"
 #include "ultima/ultima8/gfx/gump_shape_archive.h"
 #include "ultima/ultima8/gfx/main_shape_archive.h"
+#include "ultima/ultima8/gfx/render_surface.h"
 #include "ultima/ultima8/gfx/shape.h"
 #include "ultima/ultima8/gfx/shape_frame.h"
+#include "ultima/ultima8/gfx/texture.h"
 #include "ultima/ultima8/ultima8.h"
 #include "ultima/ultima8/kernel/mouse.h"
 #include "ultima/ultima8/gumps/widgets/button_widget.h"
@@ -70,6 +72,55 @@ enum WeaselUiElements {
 static const int WEASEL_BTN_X[] = { 14,  76, 138,  18, 113,  20,  19,  19,  44};
 static const int WEASEL_BTN_Y[] = {213, 213, 213, 237, 237, 280, 319, 319, 368};
 static const int WEASEL_BTN_SHAPES[] = {13, 26, 14, 16, 15, 28, 27, 83, 29};
+static const char *const WEASEL_BTN_KEYS[] = {
+	nullptr, nullptr, nullptr, "YES", "NO", "BUY", "AMMO", "WEAPONS", "EXIT"
+};
+
+namespace {
+class CruWeaselLabelButton : public ButtonWidget {
+public:
+	CruWeaselLabelButton(int x, int y, FrameID frame_up, FrameID frame_down,
+	                     const Common::String &label, int fontNum)
+		: ButtonWidget(x, y, frame_up, frame_down, false), _label(label), _fontNum(fontNum) {
+	}
+
+	void InitGump(Gump *newparent, bool take_focus = true) override {
+		ButtonWidget::InitGump(newparent, take_focus);
+		Font *font = FontManager::get_instance()->getGameFont(_fontNum, true, true);
+		int32 gameW = 0, gameH = 0;
+		if (font) {
+			int32 tw = 0, th = 0;
+			unsigned int rem = 0;
+			font->getTextSize(_label, tw, th, rem);
+			Ultima8Engine *eng = Ultima8Engine::get_instance();
+			gameW = font->isHighRes() ? eng->hdToGameX(tw) : tw;
+			gameH = font->isHighRes() ? eng->hdToGameY(th) : th;
+		}
+		int tx = MAX<int>(10, (_dims.width() - gameW) / 2);
+		int ty = MAX<int>(4, (_dims.height() - gameH) / 2);
+		TextWidget *tw = new TextWidget(tx, ty, _label, true, _fontNum);
+		tw->InitGump(this, false);
+	}
+
+	void PaintThis(RenderSurface *surf, int32 lerp_factor, bool scaled) override {
+		ButtonWidget::PaintThis(surf, lerp_factor, scaled);
+		// Cover only the center English letters while preserving the 3D metallic pill frame
+		int insetX = 14;
+		int insetY = 9;
+		if (_dims.width() > insetX * 2 && _dims.height() > insetY * 2) {
+			bool pressed = (_frameNum == _frameNumDown);
+			uint32 col = pressed ? TEX32_PACK_RGB(0xC0, 0xC0, 0xC0) : TEX32_PACK_RGB(0xEB, 0xEB, 0xEB);
+			surf->fill32(col, insetX, insetY, _dims.width() - insetX * 2, _dims.height() - insetY * 2);
+		}
+	}
+
+	bool coversHighResText() const override { return true; }
+
+private:
+	Common::String _label;
+	int _fontNum;
+};
+} // End of anonymous namespace
 
 static const char *const FIRST_INTRO_MOVIE = "17A";
 static const char *const INTRO_MOVIES[] = {"18A", "18B", "18C"};
@@ -179,7 +230,18 @@ void WeaselGump::InitGump(Gump *newparent, bool take_focus) {
 
 		FrameID frame_up(GameData::GUMPS, buttonShapeNum, 0);
 		FrameID frame_down(GameData::GUMPS, buttonShapeNum, 1);
-		Gump *widget = new ButtonWidget(WEASEL_BTN_X[i], WEASEL_BTN_Y[i], frame_up, frame_down, false);
+		Gump *widget = nullptr;
+		if (WEASEL_BTN_KEYS[i]) {
+			const int btnFontNum = (int)FontManager::CRU_WEASEL_BTN_FONT;
+			Font *btnFont = FontManager::get_instance()->getGameFont(btnFontNum, true, true);
+			Common::String label = Localization::uiText(WEASEL_BTN_KEYS[i], btnFontNum);
+			if (btnFont && btnFont->isUTF8() && label != _TL_(WEASEL_BTN_KEYS[i])) {
+				widget = new CruWeaselLabelButton(WEASEL_BTN_X[i], WEASEL_BTN_Y[i],
+				                                  frame_up, frame_down, label, btnFontNum);
+			}
+		}
+		if (!widget)
+			widget = new ButtonWidget(WEASEL_BTN_X[i], WEASEL_BTN_Y[i], frame_up, frame_down, false);
 		widget->InitGump(_ui, false);
 		widget->SetIndex(i);
 		// some buttons start hidden, the browsingMode() call below does that.

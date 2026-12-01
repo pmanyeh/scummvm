@@ -41,6 +41,7 @@ public:
 	void InitGump(Gump *newparent, bool take_focus = true) override;
 
 	void PaintThis(RenderSurface *, int32 lerp_factor, bool scaled) override;
+	bool coversHighResText() const override { return _cruLocalized; }
 
 	bool OnKeyDown(int key, int mod) override;
 	bool OnTextInput(int unicode) override;
@@ -61,6 +62,7 @@ protected:
 	uint32 _buttonXOff;	//! x offset from either edge of yes/no  buttons
 	uint32 _buttonYOff;	//! y offset from bottom of yes/no  buttons
 	uint32 _playSound;	//! sound to play on open
+	bool _cruLocalized;	//! true when Crusader QuitGump uses localized overlay
 };
 
 } // End of namespace Ultima8

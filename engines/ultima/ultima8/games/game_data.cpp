@@ -500,6 +500,10 @@ bool GameData::setupCrusaderCJKOverrides() {
 		{  4, subSize,    0xFFFFFF, 0 }, // Remorse FMV subtitles (on solid black bar)
 		{  6, compSize,   0x20E030, 0 }, // ComputerGump & WeaselGump (CRT green)
 		{ 13, pickupSize, 0xFF3030, 0 }, // CruPickupGump item name (red on dark translucent bar)
+		{ (int)FontManager::CRU_MENU_FONT,       18, 0x30F040, 0 }, // CruMenuGump & DifficultyGump neon green
+		{ (int)FontManager::CRU_UI_GREEN_FONT,   14, 0x30F040, 0 }, // Remorse QuitGump green on black
+		{ (int)FontManager::CRU_UI_WHITE_FONT,   13, 0xFFFFFF, 0 }, // Regret QuitGump white on crimson
+		{ (int)FontManager::CRU_WEASEL_BTN_FONT, 15, 0x141414, 0 }, // WeaselGump dark ink on light metallic pill
 	};
 
 	FontManager *fontmanager = FontManager::get_instance();

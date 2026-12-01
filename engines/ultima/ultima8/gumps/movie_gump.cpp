@@ -366,14 +366,16 @@ void MovieGump::loadIFFSubs(Common::SeekableReadStream *rs) {
 	}
 
 	const Common::Language lang = Ultima8Engine::get_instance()->getLanguage();
-	while (rs->pos() < rs->size()) {
+	while (rs->pos() + 8 <= rs->size()) {
 		uint32 lang_code = rs->readUint32BE();
 		uint32 lang_len = rs->readUint32BE();
 		uint32 lang_end = rs->pos() + lang_len;
+		if (lang_end > (uint32)rs->size())
+			lang_end = (uint32)rs->size();
 		if ((lang == Common::FR_FRA && lang_code == IFF_LANG_FR)
 			|| (lang == Common::DE_DEU && lang_code == IFF_LANG_DE)
 			|| (lang == Common::EN_ANY && lang_code == IFF_LANG_EN)) {
-			while (rs->pos() < lang_end) {
+			while (rs->pos() + 5 <= lang_end) {
 				// Take care of the mix of LE and BE.
 				uint16 frameoff = rs->readUint16LE();
 				rs->skip(1); // what's this?
@@ -381,9 +383,12 @@ void MovieGump::loadIFFSubs(Common::SeekableReadStream *rs) {
 				const Common::String line = rs->readString('\0', slen);
 				_subtitles[frameoff] = line;
 			}
-		} else {
-			rs->skip(lang_len);
 		}
+		// Standard IFF chunks are 2-byte aligned (odd-length chunks have 1 pad byte)
+		uint32 nextPos = lang_end + (lang_len & 1);
+		if (nextPos > (uint32)rs->size())
+			nextPos = (uint32)rs->size();
+		rs->seek(nextPos);
 	}
 }
 

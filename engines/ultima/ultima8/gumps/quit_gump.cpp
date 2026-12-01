@@ -23,9 +23,13 @@
 #include "ultima/ultima8/gumps/quit_gump.h"
 #include "ultima/ultima8/games/game_data.h"
 #include "ultima/ultima8/misc/localization.h"
+#include "ultima/ultima8/gfx/fonts/font.h"
+#include "ultima/ultima8/gfx/fonts/font_manager.h"
 #include "ultima/ultima8/gfx/gump_shape_archive.h"
+#include "ultima/ultima8/gfx/render_surface.h"
 #include "ultima/ultima8/gfx/shape.h"
 #include "ultima/ultima8/gfx/shape_frame.h"
+#include "ultima/ultima8/gfx/texture.h"
 #include "ultima/ultima8/ultima8.h"
 #include "ultima/ultima8/kernel/mouse.h"
 #include "ultima/ultima8/gumps/widgets/button_widget.h"
@@ -53,7 +57,76 @@ static const int regYesShapeId = 19;
 static const int regNoShapeId = 20;
 static const int regQuitSound = 0;  // TODO: Work out what sound id
 
-QuitGump::QuitGump(): ModalGump(0, 0, 5, 5), _yesWidget(0), _noWidget(0) {
+namespace {
+class CruQuitButton : public ButtonWidget {
+public:
+	CruQuitButton(int x, int y, int w, int h, const Common::String &label,
+	              int fontNum, uint32 fillNorm, uint32 fillHover,
+	              uint32 borderNorm, uint32 borderHover, uint32 textHover)
+		: ButtonWidget(), _label(label), _fontNum(fontNum),
+		  _fillNorm(fillNorm), _fillHover(fillHover),
+		  _borderNorm(borderNorm), _borderHover(borderHover),
+		  _textHover(textHover), _hovered(false), _labelWidget(nullptr) {
+		assignObjId();
+		_x = x;
+		_y = y;
+		_dims.left = 0;
+		_dims.top = 0;
+		_dims.setWidth(w);
+		_dims.setHeight(h);
+		_mouseOver = true;
+	}
+
+	void InitGump(Gump *newparent, bool take_focus = true) override {
+		Gump::InitGump(newparent, take_focus);
+		Font *font = FontManager::get_instance()->getGameFont(_fontNum, true, true);
+		int32 gameW = 0, gameH = 0;
+		if (font) {
+			int32 tw = 0, th = 0;
+			unsigned int rem = 0;
+			font->getTextSize(_label, tw, th, rem);
+			Ultima8Engine *eng = Ultima8Engine::get_instance();
+			gameW = font->isHighRes() ? eng->hdToGameX(tw) : tw;
+			gameH = font->isHighRes() ? eng->hdToGameY(th) : th;
+		}
+		int tx = MAX<int>(2, (_dims.width() - gameW) / 2);
+		int ty = MAX<int>(0, (_dims.height() - gameH) / 2);
+		_labelWidget = new TextWidget(tx, ty, _label, true, _fontNum);
+		_labelWidget->InitGump(this, false);
+	}
+
+	void PaintThis(RenderSurface *surf, int32 /*lerp_factor*/, bool /*scaled*/) override {
+		const int w = _dims.width();
+		const int h = _dims.height();
+		surf->fill32(_hovered ? _borderHover : _borderNorm, 0, 0, w, h);
+		if (w > 2 && h > 2)
+			surf->fill32(_hovered ? _fillHover : _fillNorm, 1, 1, w - 2, h - 2);
+	}
+
+	void onMouseOver() override {
+		_hovered = true;
+		if (_labelWidget)
+			_labelWidget->setBlendColour(_textHover);
+	}
+
+	void onMouseLeft() override {
+		_hovered = false;
+		if (_labelWidget)
+			_labelWidget->setBlendColour(0);
+	}
+
+	bool coversHighResText() const override { return true; }
+
+private:
+	Common::String _label;
+	int _fontNum;
+	uint32 _fillNorm, _fillHover, _borderNorm, _borderHover, _textHover;
+	bool _hovered;
+	TextWidget *_labelWidget;
+};
+} // End of anonymous namespace
+
+QuitGump::QuitGump(): ModalGump(0, 0, 5, 5), _yesWidget(0), _noWidget(0), _cruLocalized(false) {
 	Mouse *mouse = Mouse::get_instance();
 	mouse->pushMouseCursor(Mouse::MOUSE_HAND);
 	if (GAME_IS_U8) {
@@ -77,9 +150,9 @@ QuitGump::QuitGump(): ModalGump(0, 0, 5, 5), _yesWidget(0), _noWidget(0) {
 		_askShape = regAskShapeId;
 		_yesShape = regYesShapeId;
 		_noShape = regNoShapeId;
-		// TODO: These are pretty approximate, need adjusting.
-		_buttonXOff = 50;
-		_buttonYOff = 70;
+		// Regret shape 21 (178x130) has its crimson screen at x=18..151, y=22..100
+		_buttonXOff = 36;
+		_buttonYOff = 78;
 		_playSound = regQuitSound;
 	} else {
 		error("unsupported game type");
@@ -95,6 +168,74 @@ void QuitGump::InitGump(Gump *newparent, bool take_focus) {
 
 	_shape = GameData::get_instance()->getGumps()->getShape(_gumpShape);
 	UpdateDimsFromShape();
+
+	if (GAME_IS_CRUSADER) {
+		const int uiFontNum = GAME_IS_REMORSE ? (int)FontManager::CRU_UI_GREEN_FONT
+		                                      : (int)FontManager::CRU_UI_WHITE_FONT;
+		Font *uiFont = FontManager::get_instance()->getGameFont(uiFontNum, true, true);
+		Common::String askStr = Localization::uiText("QUIT TO DOS?", uiFontNum);
+		Common::String yesStr = Localization::uiText("YES", uiFontNum);
+		Common::String noStr = Localization::uiText("NO", uiFontNum);
+		if (uiFont && uiFont->isUTF8() && askStr != _TL_("QUIT TO DOS?")) {
+			_cruLocalized = true;
+			int32 tw = 0, th = 0;
+			unsigned int rem = 0;
+			uiFont->getTextSize(askStr, tw, th, rem);
+			Ultima8Engine *eng = Ultima8Engine::get_instance();
+			int32 gameW = uiFont->isHighRes() ? eng->hdToGameX(tw) : tw;
+
+			if (GAME_IS_REMORSE) {
+				// Remorse 231x70: red outer frame, black interior (3..227, 3..66)
+				int tx = (_dims.width() - gameW) / 2;
+				TextWidget *ask = new TextWidget(tx, 14, askStr, true, uiFontNum);
+				ask->InitGump(this, false);
+
+				Gump *yesBtn = new CruQuitButton(
+					48, 41, 56, 20, yesStr, uiFontNum,
+					TEX32_PACK_RGB(0x0A, 0x22, 0x0C), TEX32_PACK_RGB(0x16, 0x44, 0x1A),
+					TEX32_PACK_RGB(0x20, 0x80, 0x28), TEX32_PACK_RGB(0x50, 0xFF, 0x60),
+					TEX32_PACK_RGBA(0xFF, 0xFF, 0x80, 0xFF));
+				yesBtn->InitGump(this);
+				_yesWidget = yesBtn->getObjId();
+
+				Gump *noBtn = new CruQuitButton(
+					127, 41, 56, 20, noStr, uiFontNum,
+					TEX32_PACK_RGB(0x0A, 0x22, 0x0C), TEX32_PACK_RGB(0x16, 0x44, 0x1A),
+					TEX32_PACK_RGB(0x20, 0x80, 0x28), TEX32_PACK_RGB(0x50, 0xFF, 0x60),
+					TEX32_PACK_RGBA(0xFF, 0xFF, 0x80, 0xFF));
+				noBtn->InitGump(this);
+				_noWidget = noBtn->getObjId();
+			} else {
+				// Regret 178x130: crimson inner screen at x=22..146 (center 84), y=26..95
+				int screenLeft = 22, screenW = 125;
+				int tx = screenLeft + (screenW - gameW) / 2;
+				TextWidget *ask = new TextWidget(tx, 39, askStr, true, uiFontNum);
+				ask->InitGump(this, false);
+
+				Gump *yesBtn = new CruQuitButton(
+					32, 68, 46, 20, yesStr, uiFontNum,
+					TEX32_PACK_RGB(0x5A, 0x00, 0x00), TEX32_PACK_RGB(0xA8, 0x10, 0x10),
+					TEX32_PACK_RGB(0xC0, 0x40, 0x40), TEX32_PACK_RGB(0xFF, 0xFF, 0x80),
+					TEX32_PACK_RGBA(0xFF, 0xFF, 0x80, 0xFF));
+				yesBtn->InitGump(this);
+				_yesWidget = yesBtn->getObjId();
+
+				Gump *noBtn = new CruQuitButton(
+					91, 68, 46, 20, noStr, uiFontNum,
+					TEX32_PACK_RGB(0x5A, 0x00, 0x00), TEX32_PACK_RGB(0xA8, 0x10, 0x10),
+					TEX32_PACK_RGB(0xC0, 0x40, 0x40), TEX32_PACK_RGB(0xFF, 0xFF, 0x80),
+					TEX32_PACK_RGBA(0xFF, 0xFF, 0x80, 0xFF));
+				noBtn->InitGump(this);
+				_noWidget = noBtn->getObjId();
+			}
+
+			if (_playSound) {
+				AudioProcess *audioproc = AudioProcess::get_instance();
+				audioproc->playSFX(_playSound, 0x10, _objId, 1);
+			}
+			return;
+		}
+	}
 
 	if (_askShape != 0) {
 		FrameID askshape(GameData::GUMPS, _askShape, 0);
@@ -138,7 +279,10 @@ void QuitGump::InitGump(Gump *newparent, bool take_focus) {
 
 	widget = new ButtonWidget(0, 0, nobutton_up, nobutton_down);
 	widget->InitGump(this);
-	widget->setRelativePosition(TOP_RIGHT, -(int)_buttonXOff, _buttonYOff);
+	if (GAME_IS_REGRET)
+		widget->setRelativePosition(TOP_LEFT, 108, _buttonYOff);
+	else
+		widget->setRelativePosition(TOP_RIGHT, -(int)_buttonXOff, _buttonYOff);
 	_noWidget = widget->getObjId();
 
 	if (_playSound) {
@@ -150,6 +294,13 @@ void QuitGump::InitGump(Gump *newparent, bool take_focus) {
 
 void QuitGump::PaintThis(RenderSurface *surf, int32 lerp_factor, bool scaled) {
 	Gump::PaintThis(surf, lerp_factor, scaled);
+	if (_cruLocalized) {
+		if (GAME_IS_REMORSE) {
+			surf->fill32(TEX32_PACK_RGB(0x00, 0x00, 0x00), 3, 3, _dims.width() - 6, _dims.height() - 6);
+		} else {
+			surf->fill32(TEX32_PACK_RGB(0x88, 0x00, 0x00), 22, 26, 125, 70);
+		}
+	}
 }
 
 bool QuitGump::OnKeyDown(int key, int mod) {

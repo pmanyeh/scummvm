@@ -20,10 +20,14 @@
  */
 
 #include "ultima/ultima8/gumps/difficulty_gump.h"
+#include "ultima/ultima8/gfx/fonts/font.h"
+#include "ultima/ultima8/gfx/fonts/font_manager.h"
 #include "ultima/ultima8/gfx/render_surface.h"
 #include "ultima/ultima8/gfx/gump_shape_archive.h"
 #include "ultima/ultima8/gfx/palette_manager.h"
 #include "ultima/ultima8/gfx/texture.h"
+#include "ultima/ultima8/gumps/widgets/text_widget.h"
+#include "ultima/ultima8/misc/localization.h"
 #include "ultima/ultima8/ultima8.h"
 #include "ultima/ultima8/games/game_data.h"
 #include "ultima/ultima8/kernel/mouse.h"
@@ -49,6 +53,49 @@ static const int BUTTON_Y = 120;
 static const int BUTTON_SPACE = 17;
 static const int BUTTON_HEIGHT = 42;
 static const int RIGHT_FRAME_IDX_OFFSET = 16;
+
+namespace {
+class CruDiffOverlayGump : public Gump {
+public:
+	CruDiffOverlayGump(int x, int y, int w, int h, const Common::String &label, int fontNum, int index)
+		: Gump(x, y, w, h), _label(label), _fontNum(fontNum) {
+		SetIndex(index);
+	}
+
+	void InitGump(Gump *newparent, bool take_focus = true) override {
+		Gump::InitGump(newparent, take_focus);
+		Font *font = FontManager::get_instance()->getGameFont(_fontNum, true, true);
+		int32 gameW = 0, gameH = 0;
+		if (font) {
+			int32 tw = 0, th = 0;
+			unsigned int rem = 0;
+			font->getTextSize(_label, tw, th, rem);
+			Ultima8Engine *eng = Ultima8Engine::get_instance();
+			gameW = font->isHighRes() ? eng->hdToGameX(tw) : tw;
+			gameH = font->isHighRes() ? eng->hdToGameY(th) : th;
+		}
+		int tx = MAX<int>(4, (_dims.width() - gameW) / 2);
+		int ty = MAX<int>(0, (_dims.height() - gameH) / 2);
+		TextWidget *tw = new TextWidget(tx, ty, _label, true, _fontNum);
+		tw->InitGump(this, false);
+		tw->SetIndex(_index);
+	}
+
+	void PaintThis(RenderSurface *surf, int32 /*lerp_factor*/, bool /*scaled*/) override {
+		const int w = _dims.width();
+		const int h = _dims.height();
+		surf->fill32(TEX32_PACK_RGB(0x14, 0x48, 0x1A), 0, 0, w, h);
+		if (w > 2 && h > 2)
+			surf->fill32(TEX32_PACK_RGB(0x0B, 0x12, 0x0B), 1, 1, w - 2, h - 2);
+	}
+
+	bool coversHighResText() const override { return true; }
+
+private:
+	Common::String _label;
+	int _fontNum;
+};
+} // End of anonymous namespace
 
 
 // gumps: 73: "difficulty level"
@@ -94,9 +141,32 @@ void DifficultyGump::InitGump(Gump *newparent, bool take_focus) {
 		error("Couldn't load shape frame for difficulty level");
 		return;
 	}
-	Gump *diffGump = new Gump(185, 77, difficultyFrame->_width, difficultyFrame->_height);
-	diffGump->SetShape(difficultyLevel, 0);
-	diffGump->InitGump(this, false);
+	const int menuFontNum = (int)FontManager::CRU_MENU_FONT;
+	Font *menuFont = FontManager::get_instance()->getGameFont(menuFontNum, true, true);
+	Common::String titleLabel = Localization::uiText("DIFFICULTY LEVEL", menuFontNum);
+	bool titleLocalized = menuFont && menuFont->isUTF8() && titleLabel != _TL_("DIFFICULTY LEVEL");
+
+	if (titleLocalized) {
+		int32 tw = 0, th = 0;
+		unsigned int rem = 0;
+		menuFont->getTextSize(titleLabel, tw, th, rem);
+		Ultima8Engine *eng = Ultima8Engine::get_instance();
+		int32 gameW = menuFont->isHighRes() ? eng->hdToGameX(tw) : tw;
+		int tx = (640 - gameW) / 2;
+		TextWidget *titleWidget = new TextWidget(tx, 77, titleLabel, true, menuFontNum);
+		titleWidget->InitGump(this, false);
+	} else {
+		Gump *diffGump = new Gump(185, 77, difficultyFrame->_width, difficultyFrame->_height);
+		diffGump->SetShape(difficultyLevel, 0);
+		diffGump->InitGump(this, false);
+	}
+
+	const char *const diffKeys[4] = {
+		"MAMA'S BOY",
+		"WEEKEND WARRIOR",
+		"LOOSE CANNON",
+		GAME_IS_REMORSE ? "NO REMORSE" : "NO REGRET"
+	};
 
 	for (int s = 0; s < 4; s++) {
 		const int y = BUTTON_Y + (BUTTON_SPACE + BUTTON_HEIGHT) * s;
@@ -115,14 +185,28 @@ void DifficultyGump::InitGump(Gump *newparent, bool take_focus) {
 		rGump->InitGump(this, false);
 		rGump->SetIndex(s + 1 + RIGHT_FRAME_IDX_OFFSET);
 
-		_buttonHeight = MAX(_buttonHeight, leftFrame->_height);
-		_buttonHeight = MAX(_buttonHeight, rightFrame->_height);
-		_buttonWidth = MAX(_buttonWidth, static_cast<int16>(leftFrame->_width + rightFrame->_width));
+		int totalW = leftFrame->_width + rightFrame->_width;
+		int totalH = MAX(leftFrame->_height, rightFrame->_height);
+		_buttonHeight = MAX(_buttonHeight, static_cast<int16>(totalH));
+		_buttonWidth = MAX(_buttonWidth, static_cast<int16>(totalW));
+
+		Common::String diffLabel = Localization::uiText(diffKeys[s], menuFontNum);
+		if (menuFont && menuFont->isUTF8() && diffLabel != _TL_(diffKeys[s])) {
+			int ow = totalW - 36;
+			int oh = 24;
+			int ox = BUTTON_X + (totalW - ow) / 2;
+			int oy = y + (totalH - oh) / 2;
+			Gump *overlay = new CruDiffOverlayGump(ox, oy, ow, oh, diffLabel, menuFontNum, s + 1);
+			overlay->InitGump(this, false);
+		}
 	}
 
 	// remove focus from children (just in case)
 	if (_focusChild) _focusChild->OnFocus(false);
 	_focusChild = 0;
+
+	// Center on desktop so high-resolution mode (e.g. 1024x768) does not pin it to top-left
+	setRelativePosition(CENTER);
 }
 
 void DifficultyGump::Close(bool no_del) {

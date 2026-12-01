@@ -121,6 +121,11 @@ public:
 	//! his blows that hit nothing (font_cjk_damage_miss_*)
 	static const unsigned int CJK_DAMAGE_AVATAR_FONT = 71;
 	static const unsigned int CJK_DAMAGE_MISS_FONT = 72;
+	//! CJK UI overlay fonts for Crusader bitmap menus/dialogs (Phase 5)
+	static const unsigned int CRU_MENU_FONT = 73;
+	static const unsigned int CRU_UI_GREEN_FONT = 74;
+	static const unsigned int CRU_UI_WHITE_FONT = 75;
+	static const unsigned int CRU_WEASEL_BTN_FONT = 76;
 
 	//! cjkFont if it is set up (localized), else gameFont
 	unsigned int localizedFont(unsigned int gameFont, unsigned int cjkFont) const {
