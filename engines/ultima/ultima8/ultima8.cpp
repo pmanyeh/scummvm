@@ -131,7 +131,7 @@ Ultima8Engine::Ultima8Engine(OSystem *syst, const Ultima::UltimaGameDescription 
 																							 _hasCheated(false), _cheatsEnabled(false),
 																							 _fontOverride(false), _fontAntialiasing(false), _audioMixer(0), _inverterGump(nullptr),
 																							 _lerpFactor(256), _inBetweenFrame(false), _crusaderTeleporting(false), _moveKeyFrame(0),
-																							 _highRes(false), _priorFrameCounterTime(0) {
+																							 _highRes(false), _modernControls(false), _priorFrameCounterTime(0) {
 	_instance = this;
 }
 
@@ -404,6 +404,10 @@ void Ultima8Engine::pauseEngineIntern(bool pause) {
 	// a fatal error on startup (eg missing files)
 	if (_avatarMoverProcess)
 		_avatarMoverProcess->resetMovementFlags();
+
+	// Re-disable OS IME text input when returning to gameplay from GUI dialogs
+	if (!pause)
+		g_system->setFeatureState(OSystem::kFeatureVirtualKeyboard, false);
 }
 
 bool Ultima8Engine::hasFeature(EngineFeature f) const {
@@ -1079,6 +1083,15 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 		break;
 	}
 
+	case Common::EVENT_WHEELUP:
+	case Common::EVENT_WHEELDOWN:
+		if (isModernControls() && !modal && !isAvatarInStasis() && isAvatarControlled()) {
+			MainActor *av = getMainActor();
+			if (av)
+				av->nextWeapon();
+		}
+		break;
+
 	case Common::EVENT_CUSTOM_ENGINE_ACTION_START:
 		handleActionDown((KeybindingAction)event.customType);
 		break;
@@ -1259,6 +1272,24 @@ void Ultima8Engine::handleActionDown(KeybindingAction action) {
 			ItemSelectionProcess *proc = ItemSelectionProcess::get_instance();
 			if (proc)
 				proc->selectNextItem(true);
+		}
+		break;
+	case ACTION_SMART_USE:
+		if (!isAvatarInStasis() && isAvatarControlled()) {
+			setCrusaderTeleporting(false);
+
+			ItemSelectionProcess *proc = ItemSelectionProcess::get_instance();
+			if (proc) {
+				if (proc->getSelectedItem() || proc->selectNextItem(false))
+					proc->useSelectedItem();
+			}
+		}
+		break;
+	case ACTION_USE_DATALINK:
+		if (!isAvatarInStasis() && isAvatarControlled()) {
+			MainActor *av = getMainActor();
+			if (av)
+				av->useInventoryItem(0x4d4);
 		}
 		break;
 	case ACTION_MENU:
@@ -1697,6 +1728,19 @@ void Ultima8Engine::applyGameSettings() {
 	_frameLimit = ConfMan.getBool("frameLimit");
 	_interpolate = ConfMan.getBool("interpolate");
 	_cheatsEnabled = ConfMan.getBool("cheat");
+
+	if (GAME_IS_CRUSADER) {
+		ConfMan.registerDefault("modern_controls", true);
+		_modernControls = ConfMan.getBool("modern_controls");
+
+		Common::Keymapper *keymapper = _eventMan ? _eventMan->getKeymapper() : nullptr;
+		if (keymapper) {
+			keymapper->setGameKeymapState(_gameDescription->desc.gameId, !_modernControls);
+			keymapper->setGameKeymapState("crusader_modern", _modernControls);
+		}
+	} else {
+		_modernControls = false;
+	}
 }
 
 void Ultima8Engine::openConfigDialog() {

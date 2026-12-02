@@ -101,6 +101,36 @@ static const KeybindingRecord CRUSADER_KEYS[] = {
 	{ ACTION_NONE, nullptr, nullptr, nullptr, nullptr }
 };
 
+static const KeybindingRecord CRUSADER_MODERN_KEYS[] = {
+	{ ACTION_QUICKSAVE, "QUICKSAVE", _s("Quick save"), "F1", nullptr },
+	{ ACTION_SAVE, "SAVE", _s("Save game"), "F5", nullptr },
+	{ ACTION_LOAD, "LOAD", _s("Load game"), "F7", nullptr },
+	{ ACTION_MENU, "MENU", _s("Game menu"), "ESCAPE", "JOY_Y" },
+	{ ACTION_MOVE_UP, "MOVE_UP", _s("Move up"), "w", "UP" },
+	{ ACTION_MOVE_DOWN, "MOVE_DOWN", _s("Move down"), "s", "DOWN" },
+	{ ACTION_MOVE_LEFT, "MOVE_LEFT", _s("Move left"), "a", "LEFT" },
+	{ ACTION_MOVE_RIGHT, "MOVE_RIGHT", _s("Move right"), "d", "RIGHT" },
+	{ ACTION_MOVE_RUN, "MOVE_RUN", _s("Run / Sprint"), "LSHIFT", "JOY_RIGHT_TRIGGER" },
+	{ ACTION_MODERN_DODGE, "MODERN_DODGE", _s("Roll / Jump"), "SPACE", "JOY_RIGHT_SHOULDER" },
+	{ ACTION_TOGGLE_CROUCH, "TOGGLE_CROUCH", _s("Toggle crouch"), "c", "LCTRL" },
+	{ ACTION_SMART_USE, "SMART_USE", _s("Interact / Use nearby"), "e", "RETURN" },
+	{ ACTION_GRAB_ITEMS, "GRAB_ITEM", _s("Grab nearby items"), "g", nullptr },
+	{ ACTION_SELECT_ITEMS, "SELECT_ITEM", _s("Cycle nearby target"), "r", "KP_PLUS" },
+	{ ACTION_USE_SELECTION, "USE_SELECTION", _s("Use selected target"), "KP_ENTER", nullptr },
+	{ ACTION_NEXT_WEAPON, "NEXT_WEAPON", _s("Cycle weapon"), "q", "KP_MULTIPLY" },
+	{ ACTION_USE_DATALINK, "USE_DATALINK", _s("Open DataLink"), "TAB", nullptr },
+	{ ACTION_USE_MEDIKIT, "USE_MEDIKIT", _s("Use medikit"), "1", "m" },
+	{ ACTION_USE_ENERGYCUBE, "USE_ENERGYCUBE", _s("Use energy cube"), "2", nullptr },
+	{ ACTION_NEXT_INVENTORY, "NEXT_INVENTORY", _s("Cycle inventory item"), "3", "i" },
+	{ ACTION_USE_INVENTORY, "USE_INVENTORY", _s("Use inventory item"), "4", "u" },
+	{ ACTION_DETONATE_BOMB, "DETONATE_BOMB", _s("Detonate bomb"), "b", nullptr },
+	{ ACTION_COMBAT, "COMBAT", _s("Toggle combat stance"), "x", "JOY_X" },
+	{ ACTION_CAMERA_AVATAR, "CAMERA_AVATAR", _s("Center camera on Silencer"), "z", nullptr },
+	{ ACTION_HIGHLIGHT_ITEMS, "HIGHLIGHT_ITEMS", _s("Highlight items"), "h", nullptr },
+	{ ACTION_DROP_WEAPON, "DROP_WEAPON", _s("Drop weapon"), "C+d", nullptr },
+	{ ACTION_NONE, nullptr, nullptr, nullptr, nullptr }
+};
+
 static const KeybindingRecord CHEAT_KEYS[] = {
 	{ ACTION_CLIPPING, "CLIPPING", _s("Toggle clipping"), "M+INSERT", nullptr },
 	{ ACTION_MOVE_ASCEND, "ASCEND", _s("Ascend"), "M+HOME", nullptr },
@@ -167,6 +197,35 @@ Common::KeymapArray MetaEngine::initKeymaps(const Common::String &gameId) {
 		if (r->_input2)
 			act->addDefaultInputMapping(r->_input2);
 		keyMap->addAction(act);
+	}
+
+	if (!gameId.equals("ultima8")) {
+		// Modern twin-stick / WASD + mouse controls keymap for Crusader
+		Common::Keymap *modernMap = new Common::Keymap(Common::Keymap::kKeymapTypeGame, "crusader_modern", _("Crusader (Modern)"));
+		modernMap->setEnabled(false);
+		keymapArray.push_back(modernMap);
+
+		act = new Common::Action(Common::kStandardActionLeftClick, _("Fire / Left click"));
+		act->setLeftClickEvent();
+		act->addDefaultInputMapping("MOUSE_LEFT");
+		act->addDefaultInputMapping("JOY_A");
+		modernMap->addAction(act);
+
+		act = new Common::Action(Common::kStandardActionRightClick, _("Aim & Strafe / Right click"));
+		act->setRightClickEvent();
+		act->addDefaultInputMapping("MOUSE_RIGHT");
+		act->addDefaultInputMapping("JOY_B");
+		modernMap->addAction(act);
+
+		for (const KeybindingRecord *r = CRUSADER_MODERN_KEYS; r->_id; ++r) {
+			act = new Common::Action(r->_id, _(r->_desc));
+			act->setCustomEngineActionEvent(r->_action);
+			if (r->_input1)
+				act->addDefaultInputMapping(r->_input1);
+			if (r->_input2)
+				act->addDefaultInputMapping(r->_input2);
+			modernMap->addAction(act);
+		}
 	}
 
 

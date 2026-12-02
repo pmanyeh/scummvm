@@ -60,6 +60,7 @@ public:
 
 	/** Sets whether a game is currently running */
 	void setEngineRunning(bool value);
+	bool isEngineRunning() const { return _engineRunning; }
 
 protected:
 	/** Scroll lock state - since SDL doesn't track it */

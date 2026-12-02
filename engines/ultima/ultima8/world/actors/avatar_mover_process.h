@@ -59,8 +59,8 @@ public:
 	void resetMovementFlags() {
 		_movementFlags = 0;
 	}
-	void onMouseDown(int button, int32 mx, int32 my);
-	void onMouseUp(int button);
+	virtual void onMouseDown(int button, int32 mx, int32 my);
+	virtual void onMouseUp(int button);
 
 	// Return true if handled, false if not.
 	bool onActionDown(KeybindingAction action);
@@ -99,6 +99,10 @@ public:
 		MOVE_STEP_FORWARD = 0x100000,
 		MOVE_STEP_BACK    = 0x200000,
 		MOVE_TOGGLE_CROUCH = 0x400000,
+
+		// Modern controls (Crusader only)
+		MOVE_MODERN_AIM   = 0x800000,
+		MOVE_MODERN_DODGE = 0x1000000,
 
 		MOVE_ANY_DIRECTION = MOVE_MOUSE_DIRECTION | MOVE_FORWARD | MOVE_BACK | MOVE_LEFT | MOVE_RIGHT | MOVE_UP | MOVE_DOWN
 	};

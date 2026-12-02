@@ -310,6 +310,7 @@ void GameMapGump::onMouseClick(int button, int32 mx, int32 my) {
 	MainActor *avatar = getMainActor();
 	switch (button) {
 	case Mouse::BUTTON_LEFT: {
+		if (Ultima8Engine::get_instance()->isModernControls()) break;
 		if (avatar->isInCombat()) break;
 
 		if (Mouse::get_instance()->isMouseDownEvent(Mouse::BUTTON_RIGHT)) break;
@@ -355,6 +356,7 @@ void GameMapGump::onMouseDouble(int button, int32 mx, int32 my) {
 	MainActor *avatar = getMainActor();
 	switch (button) {
 	case Mouse::BUTTON_LEFT: {
+		if (Ultima8Engine::get_instance()->isModernControls() && avatar->getMapNum() != 40) break;
 		if (avatar->isInCombat()) break;
 
 		if (Mouse::get_instance()->isMouseDownEvent(Mouse::BUTTON_RIGHT)) break;
@@ -466,6 +468,8 @@ bool GameMapGump::StartDraggingItem(Item *item, int mx, int my) {
 
 	bool hackMover = Ultima8Engine::get_instance()->isHackMoverEnabled();
 	if (!hackMover) {
+		if (Ultima8Engine::get_instance()->isModernControls())
+			return false;
 		if (!item->canDrag())
 			return false;
 

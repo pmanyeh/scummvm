@@ -187,7 +187,7 @@ void CameraProcess::itemMoved() {
 
 	Point3 pt = item->getLocation();
 
-	int32 maxdist = MAX(MAX(abs(_e.x - pt.z), abs(_e.y - pt.y)), abs(_e.z - pt.z));
+	int32 maxdist = MAX(MAX(abs(_e.x - pt.x), abs(_e.y - pt.y)), abs(_e.z - pt.z));
 
 	if (GAME_IS_U8 || (GAME_IS_CRUSADER && maxdist > 0x40)) {
 		_s.x = _e.x = pt.x;

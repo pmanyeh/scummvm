@@ -255,6 +255,16 @@ void OSystem_SDL::setFeatureState(Feature f, bool enable) {
 	case kFeatureStaleMousePositionWorkaround:
 		_eventSource->setStaleMousePositionWorkaround(enable);
 		break;
+#if SDL_VERSION_ATLEAST(2, 0, 0) && !SDL_VERSION_ATLEAST(3, 0, 0)
+	case kFeatureVirtualKeyboard:
+		if (enable) {
+			SDL_StartTextInput();
+		} else if (_eventSource && _eventSource->isEngineRunning()) {
+			SDL_StopTextInput();
+		}
+		ModularGraphicsBackend::setFeatureState(f, enable);
+		break;
+#endif
 	default:
 		ModularGraphicsBackend::setFeatureState(f, enable);
 		break;
@@ -574,6 +584,10 @@ void OSystem_SDL::engineInit() {
 	}
 	// Disable screen saver when engine starts
 	SDL_DisableScreenSaver();
+#if !SDL_VERSION_ATLEAST(3, 0, 0)
+	// Prevent OS IME (e.g. CJK input methods) from swallowing gameplay keys
+	SDL_StopTextInput();
+#endif
 #endif
 #ifdef USE_TASKBAR
 	// Add the started engine to the list of recent tasks
@@ -597,6 +611,9 @@ void OSystem_SDL::engineDone() {
 		dynamic_cast<SdlGraphicsManager *>(_graphicsManager)->unlockWindowSize();
 	}
 	SDL_EnableScreenSaver();
+#if !SDL_VERSION_ATLEAST(3, 0, 0)
+	SDL_StartTextInput();
+#endif
 #endif
 #ifdef USE_TASKBAR
 	// Remove overlay icon

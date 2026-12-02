@@ -34,10 +34,10 @@
 #include "ultima/ultima8/gumps/gump.h"
 #include "ultima/ultima8/kernel/kernel.h"
 #include "ultima/ultima8/misc/direction_util.h"
+#include "ultima/ultima8/ultima8.h"
 #include "ultima/ultima8/world/actors/avatar_mover_process.h"
 #include "ultima/ultima8/world/actors/main_actor.h"
 #include "ultima/ultima8/world/get_object.h"
-#include "ultima/ultima8/ultima8.h"
 
 namespace Ultima {
 namespace Ultima8 {
@@ -45,8 +45,8 @@ namespace Ultima8 {
 Mouse *Mouse::_instance = nullptr;
 
 Mouse::Mouse() : _lastMouseFrame(-1), _flashingCursorTime(0), _mouseOverGump(0),
-		_dragging(DRAG_NOT), _dragging_objId(0), _draggingItem_startGump(0),
-		_draggingItem_lastGump(0) {
+				 _dragging(DRAG_NOT), _dragging_objId(0), _draggingItem_startGump(0),
+				 _draggingItem_lastGump(0) {
 	_instance = this;
 
 	_cursors.push(MOUSE_NONE);
@@ -57,7 +57,7 @@ Mouse::Mouse() : _lastMouseFrame(-1), _flashingCursorTime(0), _mouseOverGump(0),
 	// the 320px screen, and approximately the same proportions in y.
 	//
 	// These cursors correspond to the player movement of step -> walk -> run.
-	// 
+	//
 	// Modern players may be in a window so give them a little bit more
 	// space to make the large cursor without having to hit the edge.
 
@@ -101,7 +101,8 @@ bool Mouse::buttonDown(MouseButton button) {
 			if (gump) {
 				int32 mx2 = _mousePos.x, my2 = _mousePos.y;
 				Gump *parent = gump->GetParent();
-				if (parent) parent->ScreenSpaceToGump(mx2, my2);
+				if (parent)
+					parent->ScreenSpaceToGump(mx2, my2);
 				gump->onMouseDouble(button, mx2, my2);
 			}
 			mbutton.setState(MBS_HANDLED);
@@ -226,11 +227,13 @@ int Mouse::getMouseFrame() {
 			_flashingCursorTime = 0;
 	}
 
-
 	switch (cursor) {
 	case MOUSE_NORMAL: {
-		if (GAME_IS_CRUSADER)
+		if (GAME_IS_CRUSADER) {
+			if (Ultima8Engine::get_instance()->isModernControls())
+				return 34; // MOUSE_TARGET centered reticle
 			return -1;
+		}
 
 		bool combat = false;
 		bool combatRun = false;
@@ -251,7 +254,7 @@ int Mouse::getMouseFrame() {
 		 *  combat          25
 		 **/
 		int offset = 25;
-		if (!combat || combatRun) //combat mouse is off if running
+		if (!combat || combatRun) // combat mouse is off if running
 			offset = getMouseLength() * 8;
 		return frame + offset;
 	}
@@ -278,15 +281,24 @@ int Mouse::getMouseFrame() {
 
 int Mouse::mouseFrameForDir(Direction mousedir) const {
 	switch (mousedir) {
-		case dir_north:		return 0;
-		case dir_northeast: return 1;
-		case dir_east:		return 2;
-		case dir_southeast: return 3;
-		case dir_south:		return 4;
-		case dir_southwest: return 5;
-		case dir_west:		return 6;
-		case dir_northwest: return 7;
-		default:			return 0;
+	case dir_north:
+		return 0;
+	case dir_northeast:
+		return 1;
+	case dir_east:
+		return 2;
+	case dir_southeast:
+		return 3;
+	case dir_south:
+		return 4;
+	case dir_southwest:
+		return 5;
+	case dir_west:
+		return 6;
+	case dir_northwest:
+		return 7;
+	default:
+		return 0;
 	}
 }
 
@@ -332,8 +344,8 @@ void Mouse::setMouseCoords(int mx, int my) {
 
 		// strip common prefix from lists
 		while (olditer != oldgumplist.end() &&
-			newiter != newgumplist.end() &&
-			*olditer == *newiter) {
+			   newiter != newgumplist.end() &&
+			   *olditer == *newiter) {
 			++olditer;
 			++newiter;
 		}
@@ -349,7 +361,9 @@ void Mouse::setMouseCoords(int mx, int my) {
 	}
 
 	if (_dragging == DRAG_NOT) {
-		if (_mouseButton[BUTTON_LEFT].isState(MBS_DOWN)) {
+		Ultima8Engine *engine = Ultima8Engine::get_instance();
+		if (_mouseButton[BUTTON_LEFT].isState(MBS_DOWN) &&
+			(!engine->isModernControls() || engine->isHackMoverEnabled())) {
 			int startx = _mouseButton[BUTTON_LEFT]._downPoint.x;
 			int starty = _mouseButton[BUTTON_LEFT]._downPoint.y;
 			if (ABS(startx - mx) > 2 ||
@@ -416,7 +430,7 @@ void Mouse::startDragging(int startx, int starty) {
 		int32 gx = startx, gy = starty;
 		gump->ScreenSpaceToGump(gx, gy);
 		bool ok = !Ultima8Engine::get_instance()->isAvatarInStasis() &&
-			gump->StartDraggingItem(item, gx, gy);
+				  gump->StartDraggingItem(item, gx, gy);
 		if (!ok) {
 			_dragging = DRAG_INVALID;
 		} else {
@@ -466,7 +480,8 @@ void Mouse::moveDragging(int mx, int my) {
 		if (gump->getObjId() != _draggingItem_lastGump) {
 			// item switched gump, so notify previous gump item left
 			Gump *last = getGump(_draggingItem_lastGump);
-			if (last) last->DraggingItemLeftGump(item);
+			if (last)
+				last->DraggingItemLeftGump(item);
 		}
 		_draggingItem_lastGump = gump->getObjId();
 		int32 gx = mx, gy = my;
@@ -485,7 +500,6 @@ void Mouse::moveDragging(int mx, int my) {
 		setMouseCursor(MOUSE_CROSS);
 	}
 }
-
 
 void Mouse::stopDragging(int mx, int my) {
 	debugC(kDebugObject, "Dropping object %u", _dragging_objId);
@@ -588,7 +602,7 @@ void Mouse::update() {
 					Graphics::ManagedSurface scaled(engine->gameToHDX(src.w), engine->gameToHDY(src.h), src.format);
 					scaled.blitFrom(src, Common::Rect(src.w, src.h), Common::Rect(scaled.w, scaled.h));
 					CursorMan.replaceCursor(scaled.rawSurface(), engine->gameToHDX(f->_xoff),
-					                        engine->gameToHDY(f->_yoff), f->_keycolor);
+											engine->gameToHDY(f->_yoff), f->_keycolor);
 				} else {
 					CursorMan.replaceCursor(f->getSurface(), f->_xoff, f->_yoff, f->_keycolor);
 				}

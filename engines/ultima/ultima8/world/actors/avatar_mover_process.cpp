@@ -301,6 +301,9 @@ bool AvatarMoverProcess::onActionDown(KeybindingAction action) {
 	case ACTION_TOGGLE_CROUCH:
 		setMovementFlag(MOVE_TOGGLE_CROUCH);
 		break;
+	case ACTION_MODERN_DODGE:
+		setMovementFlag(MOVE_MODERN_DODGE);
+		break;
 	default:
 		handled = false;
 	}
@@ -369,6 +372,9 @@ bool AvatarMoverProcess::onActionUp(KeybindingAction action) {
 		// Cleared when handled
 		break;
 	case ACTION_TOGGLE_CROUCH:
+		// Cleared when handled
+		break;
+	case ACTION_MODERN_DODGE:
 		// Cleared when handled
 		break;
 	default:

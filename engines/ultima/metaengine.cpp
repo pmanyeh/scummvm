@@ -245,6 +245,18 @@ static const ADExtraGuiOptionsMap optionsList[] = {
 			0
 		}
 	},
+	{
+		GAMEOPTION_MODERN_CONTROLS,
+		{
+			// See CruAvatarMoverProcess and Ultima8::MetaEngine::initKeymaps
+			_s("Modern controls (\xE7\x8F\xBE\xE4\xBB\xA3\xE6\x93\x8D\xE6\x8E\xA7\xE6\xA8\xA1\xE5\xBC\x8F)"),
+			_s("WASD movement, 16-direction mouse aiming, left-click fire, right-click aim/strafe, E to interact, Tab for DataLink."),
+			"modern_controls",
+			true,
+			0,
+			0
+		}
+	},
 	AD_EXTRA_GUI_OPTIONS_TERMINATOR
 };
 

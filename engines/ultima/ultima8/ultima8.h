@@ -133,6 +133,7 @@ private:
 	uint32 _priorFrameCounterTime;
 
 	bool _highRes;			 //!< Set to true to enable larger screen size
+	bool _modernControls;    //!< Crusader modern controls (WASD + mouse aim/fire)
 	bool _frameSkip;         //!< Set to true to enable frame skipping (default false)
 	bool _frameLimit;        //!< Set to true to enable frame limiting (default true)
 	bool _interpolate;       //!< Set to true to enable interpolation (default true)
@@ -432,6 +433,9 @@ public:
 	}
 	bool isInterpolationEnabled() const {
 		return _interpolate;
+	}
+	bool isModernControls() const {
+		return _modernControls;
 	}
 };
 

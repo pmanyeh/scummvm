@@ -29,6 +29,10 @@
 #include "ultima/ultima8/world/world.h"
 #include "ultima/ultima8/misc/direction_util.h"
 #include "ultima/ultima8/audio/audio_process.h"
+#include "ultima/ultima8/gumps/game_map_gump.h"
+#include "ultima/ultima8/gumps/modal_gump.h"
+#include "ultima/ultima8/kernel/mouse.h"
+#include "ultima/ultima8/world/camera_process.h"
 
 namespace Ultima {
 namespace Ultima8 {
@@ -38,7 +42,8 @@ DEFINE_RUNTIME_CLASSTYPE_CODE(CruAvatarMoverProcess)
 static const int REBEL_BASE_MAP = 40;
 
 CruAvatarMoverProcess::CruAvatarMoverProcess() : AvatarMoverProcess(),
-_avatarAngle(-1), _SGA1Loaded(false), _nextFireTick(0), _lastNPCAlertTick(0) {
+_avatarAngle(-1), _SGA1Loaded(false), _nextFireTick(0), _lastNPCAlertTick(0),
+_pendingFire(false), _pendingFireExpireTick(0), _lastDesiredMoveDir(dir_current) {
 }
 
 
@@ -48,6 +53,22 @@ CruAvatarMoverProcess::~CruAvatarMoverProcess() {
 static bool _isAnimRunningWalking(Animation::Sequence anim) {
 	return (anim == Animation::run || anim == Animation::combatRunSmallWeapon ||
 			anim == Animation::walk);
+}
+
+static bool _isModernInterruptible(Animation::Sequence anim) {
+	return (anim == Animation::walk ||
+			anim == Animation::run ||
+			anim == Animation::startRun ||
+			anim == Animation::startRunSmallWeapon ||
+			anim == Animation::combatRunSmallWeapon ||
+			anim == Animation::stopRunningAndDrawSmallWeapon ||
+			anim == Animation::readyWeapon ||
+			anim == Animation::unreadyWeapon ||
+			anim == Animation::combatStand ||
+			anim == Animation::stand ||
+			anim == Animation::kneel ||
+			anim == Animation::advance ||
+			anim == Animation::retreat);
 }
 
 void CruAvatarMoverProcess::run() {
@@ -60,6 +81,88 @@ void CruAvatarMoverProcess::run() {
 	// Controlled actor may have gone
 	if (!avatar)
 		return;
+
+	if (Ultima8Engine::get_instance()->isModernControls()) {
+		Kernel *kernel = Kernel::get_instance();
+		const uint32 nowTick = kernel->getTickNum();
+		const bool stasis = Ultima8Engine::get_instance()->isAvatarInStasis();
+		Gump *desktop = Ultima8Engine::get_instance()->getDesktopGump();
+		const bool hasModal = desktop && desktop->FindGump<ModalGump>();
+
+		if (stasis || hasModal || nowTick > _pendingFireExpireTick) {
+			_pendingFire = false;
+		}
+
+		const bool wantsFire = (hasMovementFlags(MOVE_ATTACKING) || _pendingFire) &&
+							   avatar->getMapNum() != REBEL_BASE_MAP;
+		const bool wantsAim = hasMovementFlags(MOVE_MODERN_AIM) &&
+							  avatar->getMapNum() != REBEL_BASE_MAP;
+
+		if (avatar->getMapNum() != REBEL_BASE_MAP &&
+			((avatar->isInCombat() && avatar->getLastAnim() != Animation::run) ||
+			 wantsFire || wantsAim)) {
+			int32 aimCd = 0;
+			Direction aimDir = dir_north;
+			if (computeMouseAim(aimCd, aimDir)) {
+				_avatarAngle = aimCd;
+			} else if (_avatarAngle < 0) {
+				_avatarAngle = Direction_ToCentidegrees(avatar->getDir());
+			}
+		} else {
+			_avatarAngle = -1;
+		}
+
+		// Interruptible locomotion & idle animations: never block firing, dodging,
+		// aiming, direction reversals, or crisp stops in modern controls.
+		if (!stasis && !hasModal && avatar->isBusy() && !avatar->getGravityPID()) {
+			const Animation::Sequence lastanim = avatar->getLastAnim();
+			if (_isModernInterruptible(lastanim)) {
+				bool shouldInterrupt = false;
+
+				if (wantsFire && nowTick >= _nextFireTick) {
+					shouldInterrupt = true;
+				} else if (hasMovementFlags(MOVE_MODERN_DODGE)) {
+					shouldInterrupt = true;
+				} else if (wantsAim && !avatar->isInCombat()) {
+					shouldInterrupt = true;
+				} else if (lastanim == Animation::walk || lastanim == Animation::run ||
+						   lastanim == Animation::startRun || lastanim == Animation::startRunSmallWeapon ||
+						   lastanim == Animation::combatRunSmallWeapon ||
+						   lastanim == Animation::advance || lastanim == Animation::retreat) {
+					int x, y;
+					getMovementFlagAxes(x, y);
+					if (x == 0 && y == 0) {
+						// Crisp stop when movement keys are released
+						_lastDesiredMoveDir = dir_current;
+						shouldInterrupt = true;
+					} else if (!wantsAim && !wantsFire) {
+						Direction desiredDir = Direction_Get(y, x, dirmode_8dirs);
+						if (desiredDir != _lastDesiredMoveDir) {
+							_lastDesiredMoveDir = desiredDir;
+							shouldInterrupt = true;
+						} else if (lastanim == Animation::walk && hasMovementFlags(MOVE_RUN)) {
+							shouldInterrupt = true;
+						}
+					}
+				} else if (lastanim == Animation::stopRunningAndDrawSmallWeapon ||
+						   lastanim == Animation::readyWeapon ||
+						   lastanim == Animation::unreadyWeapon) {
+					int x, y;
+					getMovementFlagAxes(x, y);
+					if (x != 0 || y != 0 || wantsAim || wantsFire)
+						shouldInterrupt = true;
+				}
+
+				if (shouldInterrupt) {
+					kernel->killProcesses(avatar->getObjId(), ActorAnimProcess::ACTOR_ANIM_PROC_TYPE, true);
+				}
+			}
+		}
+
+		clearMovementFlag(MOVE_PENDING_TURN_LEFT | MOVE_PENDING_TURN_RIGHT);
+		AvatarMoverProcess::run();
+		return;
+	}
 
 	// When in combat and not running, update the angle.
 	// Otherwise, angle is kept as -1 and direction is just actor dir.
@@ -127,6 +230,79 @@ void CruAvatarMoverProcess::clearMovementFlag(uint32 mask) {
 	AvatarMoverProcess::clearMovementFlag(mask);
 }
 
+void CruAvatarMoverProcess::onMouseDown(int button, int32 mx, int32 my) {
+	AvatarMoverProcess::onMouseDown(button, mx, my);
+
+	if (Ultima8Engine::get_instance()->isModernControls()) {
+		if (button == Mouse::BUTTON_LEFT) {
+			setMovementFlag(MOVE_ATTACKING);
+			_pendingFire = true;
+			_pendingFireExpireTick = Kernel::get_instance()->getTickNum() + 18;
+		} else if (button == Mouse::BUTTON_RIGHT) {
+			setMovementFlag(MOVE_MODERN_AIM);
+		}
+	}
+}
+
+void CruAvatarMoverProcess::onMouseUp(int button) {
+	AvatarMoverProcess::onMouseUp(button);
+
+	if (Ultima8Engine::get_instance()->isModernControls()) {
+		if (button == Mouse::BUTTON_LEFT) {
+			clearMovementFlag(MOVE_ATTACKING);
+		} else if (button == Mouse::BUTTON_RIGHT) {
+			clearMovementFlag(MOVE_MODERN_AIM);
+		}
+	}
+}
+
+bool CruAvatarMoverProcess::computeMouseAim(int32 &outCentideg, Direction &outDir) const {
+	Ultima8Engine *engine = Ultima8Engine::get_instance();
+	if (!engine)
+		return false;
+
+	Gump *desktop = engine->getDesktopGump();
+	if (desktop && desktop->FindGump<ModalGump>())
+		return false;
+
+	GameMapGump *gameMap = engine->getGameMapGump();
+	const Actor *avatar = getControlledActor();
+	if (!gameMap || !avatar)
+		return false;
+
+	// Project avatar world position to GameMapGump space directly (read-only).
+	// Do NOT call GameMapGump::GetLocationOfItem(), which mutates avatar->setupLerp()
+	// before ActorAnimProcess runs and causes camera/avatar frame desync & flickering!
+	Point3 i = avatar->getLocation();
+	Point3 c = CameraProcess::GetCameraLocation();
+	int32 avx = (i.x - i.y) / 4 - (c.x - c.y) / 4;
+	int32 avy = ((i.x + i.y) / 8 - i.z) - ((c.x + c.y) / 8 - c.z);
+
+	// Offset upward from feet to torso/weapon height
+	avy -= (avatar->isKneeling() ? 16 : 26);
+
+	int32 mx = 0, my = 0;
+	Mouse::get_instance()->getMouseCoords(mx, my);
+	gameMap->ScreenSpaceToGump(mx, my);
+
+	int32 dx = mx - avx;
+	int32 dy = my - avy;
+	if (dx * dx + dy * dy < 16)
+		return false;
+
+	// Inverse of isometric projection: sx = (wx - wy) / 4, sy = (wx + wy) / 8
+	double dwx = 2.0 * dx + 4.0 * dy;
+	double dwy = 4.0 * dy - 2.0 * dx;
+	// Match CrosshairProcess convention: 0 deg = dir_north (wx=0, wy<0), 90 deg = dir_east (wx>0, wy=0)
+	double deg = Math::rad2deg(atan2(dwx, -dwy));
+	if (deg < 0.0)
+		deg += 360.0;
+
+	outCentideg = static_cast<int32>(deg * 100.0 + 0.5) % 36000;
+	outDir = Direction_FromCentidegrees(outCentideg);
+	return true;
+}
+
 void CruAvatarMoverProcess::handleHangingMode() {
 	// No hanging in crusader, this shouldn't happen?
 	assert(false);
@@ -173,6 +349,11 @@ bool CruAvatarMoverProcess::checkOneShotMove(Direction direction) {
 			Animation::Sequence anim = (avatar->isKneeling() ?
 							oneShotKneelingAnims[i] : oneShotAnims[i]);
 
+			if (!avatar->hasAnim(anim)) {
+				clearMovementFlag(oneShotFlags[i]);
+				return false;
+			}
+
 			// All the animations should finish with gun drawn, *except*
 			// jump which should finish with gun stowed.  For other cases we should
 			// toggle.
@@ -197,7 +378,258 @@ bool CruAvatarMoverProcess::checkOneShotMove(Direction direction) {
 	return false;
 }
 
+void CruAvatarMoverProcess::handleModernCombatMode() {
+	Actor *avatar = getControlledActor();
+	MainActor *mainactor = dynamic_cast<MainActor *>(avatar);
+	const Animation::Sequence lastanim = avatar->getLastAnim();
+	const Direction curdir = avatar->getDir();
+	const bool stasis = Ultima8Engine::get_instance()->isAvatarInStasis();
+
+	if (avatar->getMapNum() == REBEL_BASE_MAP) {
+		avatar->clearInCombat();
+		return;
+	}
+
+	_idleTime = 0;
+
+	if (stasis)
+		return;
+
+	int32 aimCd = 0;
+	Direction direction = (_avatarAngle >= 0 ? Direction_FromCentidegrees(_avatarAngle) : curdir);
+	if (computeMouseAim(aimCd, direction)) {
+		_avatarAngle = aimCd;
+	}
+
+	if (checkOneShotMove(direction))
+		return;
+
+	int x, y;
+	getMovementFlagAxes(x, y);
+
+	// Spacebar: directional combat roll or jump
+	if (hasMovementFlags(MOVE_MODERN_DODGE)) {
+		clearMovementFlag(MOVE_MODERN_DODGE);
+		Animation::Sequence dodgeAnim = avatar->isKneeling() ? Animation::kneelCombatRollRight : Animation::combatRollRight;
+		Direction dodgeDir = direction;
+		bool clearCombat = false;
+
+		if (x != 0 || y != 0) {
+			Direction moveDir = Direction_Get(y, x, dirmode_8dirs);
+			int rel = (static_cast<int>(moveDir) - static_cast<int>(direction) + 16) % 16;
+			if (rel >= 1 && rel <= 7) {
+				dodgeAnim = avatar->isKneeling() ? Animation::kneelCombatRollRight : Animation::combatRollRight;
+			} else if (rel >= 9 && rel <= 15) {
+				dodgeAnim = avatar->isKneeling() ? Animation::kneelCombatRollLeft : Animation::combatRollLeft;
+			} else if (avatar->hasAnim(Animation::jumpForward)) {
+				dodgeAnim = Animation::jumpForward;
+				dodgeDir = moveDir;
+				clearCombat = true;
+			}
+		}
+
+		if (!avatar->hasAnim(dodgeAnim) && avatar->hasAnim(Animation::jumpForward)) {
+			dodgeAnim = Animation::jumpForward;
+			clearCombat = true;
+		}
+		if (avatar->hasAnim(dodgeAnim)) {
+			if (clearCombat)
+				avatar->clearInCombat();
+			if (avatar->animDirMode(dodgeAnim) == dirmode_8dirs)
+				dodgeDir = static_cast<Direction>(dodgeDir - (static_cast<uint32>(dodgeDir) % 2));
+			avatar->doAnim(dodgeAnim, dodgeDir);
+			return;
+		}
+	}
+
+	const bool wantsFire = hasMovementFlags(MOVE_ATTACKING) || _pendingFire;
+
+	// Left-click fire: face mouse immediately and fire when cooldown is ready
+	if (wantsFire) {
+		if (avatar->getDir() != direction)
+			avatar->setDir(direction);
+
+		if (Kernel::get_instance()->getTickNum() >= _nextFireTick) {
+			_pendingFire = false;
+			tryAttack();
+			return;
+		}
+	}
+
+	// WASD movement
+	if (x != 0 || y != 0) {
+		Direction moveDir = Direction_Get(y, x, dirmode_8dirs);
+
+		if (hasMovementFlags(MOVE_MODERN_AIM) || wantsFire) {
+			// Aim-relative tactical strafing while holding right-click (aim) or left-click (fire)
+			int rel = (static_cast<int>(moveDir) - static_cast<int>(direction) + 16) % 16;
+			Animation::Sequence strafeAnim;
+
+			if (avatar->isKneeling()) {
+				if (rel <= 3 || rel >= 13)
+					strafeAnim = Animation::kneelingAdvance;
+				else if (rel >= 5 && rel <= 11)
+					strafeAnim = Animation::kneelingRetreat;
+				else if (rel == 4)
+					strafeAnim = Animation::slideRight;
+				else
+					strafeAnim = Animation::slideLeft;
+			} else {
+				if (rel <= 2 || rel >= 14) {
+					if (hasMovementFlags(MOVE_RUN) && avatar->hasAnim(Animation::combatRunSmallWeapon))
+						strafeAnim = Animation::combatRunSmallWeapon;
+					else
+						strafeAnim = Animation::advance;
+				} else if (rel >= 6 && rel <= 10) {
+					strafeAnim = Animation::retreat;
+				} else if (rel >= 3 && rel <= 5) {
+					strafeAnim = Animation::slideRight;
+				} else {
+					strafeAnim = Animation::slideLeft;
+				}
+			}
+
+			if (!avatar->hasAnim(strafeAnim)) {
+				// Fallback for remote-controlled robots/mechs without strafe anims
+				step(Animation::walk, moveDir);
+				return;
+			}
+
+			Direction animDir = direction;
+			if (avatar->animDirMode(strafeAnim) == dirmode_8dirs)
+				animDir = static_cast<Direction>(animDir - (static_cast<uint32>(animDir) % 2));
+
+			if (strafeAnim == Animation::slideLeft || strafeAnim == Animation::slideRight) {
+				avatar->doAnim(strafeAnim, animDir);
+			} else {
+				// Avoid turn-animation stutter while sweeping mouse aim
+				if (avatar->getDir() != animDir)
+					avatar->setDir(animDir);
+				step(strafeAnim, animDir);
+			}
+			return;
+		}
+
+		// Free 8-direction movement when not holding aim/fire
+		if (avatar->isKneeling()) {
+			if (avatar->hasAnim(Animation::kneelEndCru))
+				avatar->doAnim(Animation::kneelEndCru, direction);
+			avatar->clearActorFlag(Actor::ACT_KNEELING);
+			return;
+		}
+
+		if (mainactor)
+			mainactor->toggleInCombat();
+		else
+			avatar->clearInCombat();
+
+		Animation::Sequence nextanim = Animation::walk;
+		if (hasMovementFlags(MOVE_RUN)) {
+			if (_isAnimRunningJumping(lastanim) || _isAnimStartRunning(lastanim) || lastanim == Animation::walk)
+				nextanim = Animation::run;
+			else
+				nextanim = Animation::startRun;
+		}
+		step(nextanim, moveDir);
+		_lastDesiredMoveDir = moveDir;
+		return;
+	}
+
+	_lastDesiredMoveDir = dir_current;
+	Animation::Sequence idleanim = avatar->isKneeling() ?
+						Animation::kneel : Animation::combatStand;
+
+	// Instant pose update without spawning a blocking readyWeapon/combatStand anim.
+	// This keeps 16-direction mouse aiming at 60 FPS and eliminates first-shot / between-shot hitches.
+	if (curdir != direction || lastanim != idleanim) {
+		avatar->setDir(direction);
+		avatar->setToStartOfAnim(idleanim);
+	}
+}
+
+void CruAvatarMoverProcess::handleModernNormalMode() {
+	Actor *avatar = getControlledActor();
+	MainActor *mainactor = dynamic_cast<MainActor *>(avatar);
+	const Animation::Sequence lastanim = avatar->getLastAnim();
+	Direction direction = avatar->getDir();
+	const bool stasis = Ultima8Engine::get_instance()->isAvatarInStasis();
+	const bool rebelBase = (avatar->getMapNum() == REBEL_BASE_MAP);
+
+	// Left-click (fire) or right-click (aim) immediately enters combat mode
+	if (!rebelBase && (hasMovementFlags(MOVE_ATTACKING | MOVE_MODERN_AIM) || _pendingFire)) {
+		avatar->setInCombat(0);
+		handleModernCombatMode();
+		return;
+	}
+
+	uint32 currentIdleTime = _idleTime;
+	_idleTime = 0;
+
+	if (avatar->isInCombat()) {
+		if (mainactor)
+			mainactor->toggleInCombat();
+	}
+
+	if (stasis)
+		return;
+
+	if (checkOneShotMove(direction))
+		return;
+
+	int x, y;
+	getMovementFlagAxes(x, y);
+
+	// Spacebar out of combat: short jump in movement direction (or facing direction)
+	if (hasMovementFlags(MOVE_MODERN_DODGE)) {
+		clearMovementFlag(MOVE_MODERN_DODGE);
+		Direction jumpDir = (x != 0 || y != 0) ? Direction_Get(y, x, dirmode_8dirs) : direction;
+		if (avatar->hasAnim(Animation::jumpForward)) {
+			if (avatar->animDirMode(Animation::jumpForward) == dirmode_8dirs)
+				jumpDir = static_cast<Direction>(jumpDir - (static_cast<uint32>(jumpDir) % 2));
+			avatar->doAnim(Animation::jumpForward, jumpDir);
+			return;
+		}
+	}
+
+	Animation::Sequence nextanim = Animation::walk;
+	if (hasMovementFlags(MOVE_RUN)) {
+		if (lastanim == Animation::run
+			|| lastanim == Animation::startRun
+			|| lastanim == Animation::startRunSmallWeapon
+			|| lastanim == Animation::combatRunSmallWeapon
+			|| lastanim == Animation::walk) {
+			nextanim = Animation::run;
+		} else {
+			nextanim = Animation::startRun;
+		}
+	}
+
+	if (x != 0 || y != 0) {
+		direction = Direction_Get(y, x, dirmode_8dirs);
+		_lastDesiredMoveDir = direction;
+		step(nextanim, direction);
+		return;
+	}
+
+	_lastDesiredMoveDir = dir_current;
+	if (avatar->isBusy())
+		return;
+
+	if (lastanim != Animation::stand && currentIdleTime == 0) {
+		avatar->setDir(direction);
+		avatar->setToStartOfAnim(Animation::stand);
+		return;
+	}
+
+	_idleTime = currentIdleTime + 1;
+}
+
 void CruAvatarMoverProcess::handleCombatMode() {
+	if (Ultima8Engine::get_instance()->isModernControls()) {
+		handleModernCombatMode();
+		return;
+	}
+
 	Actor *avatar = getControlledActor();
 	MainActor *mainactor = dynamic_cast<MainActor *>(avatar);
 	const Animation::Sequence lastanim = avatar->getLastAnim();
@@ -354,6 +786,11 @@ void CruAvatarMoverProcess::handleCombatMode() {
 }
 
 void CruAvatarMoverProcess::handleNormalMode() {
+	if (Ultima8Engine::get_instance()->isModernControls()) {
+		handleModernNormalMode();
+		return;
+	}
+
 	Actor *avatar = getControlledActor();
 	MainActor *mainactor = dynamic_cast<MainActor *>(avatar);
 	const Animation::Sequence lastanim = avatar->getLastAnim();
@@ -482,64 +919,81 @@ void CruAvatarMoverProcess::step(Animation::Sequence action, Direction direction
 	Animation::Result initialres = res;
 
 	if (res != Animation::SUCCESS) {
-		World *world = World::get_instance();
-		const CurrentMap *currentmap = world->getCurrentMap();
+		if (Ultima8Engine::get_instance()->isModernControls()) {
+			// Modern controls: never teleport the Silencer sideways around obstacles
+			// (which jolts the camera when brushing walls/crates/railings).
+			// For free walk/run movement, smoothly slide along angled walls via
+			// an adjacent 45-degree walking direction when exactly one side is open.
+			if (action == Animation::walk || action == Animation::run || action == Animation::startRun) {
+				Direction dirL = Direction_OneLeft(direction, dirmode_8dirs);
+				Direction dirR = Direction_OneRight(direction, dirmode_8dirs);
+				bool leftOk = (avatar->tryAnim(testaction, dirL) == Animation::SUCCESS);
+				bool rightOk = (avatar->tryAnim(testaction, dirR) == Animation::SUCCESS);
+				if (leftOk != rightOk) {
+					direction = leftOk ? dirL : dirR;
+					res = Animation::SUCCESS;
+				}
+			}
+		} else {
+			World *world = World::get_instance();
+			const CurrentMap *currentmap = world->getCurrentMap();
 
-		// Search right/left gradually increasing distance to see if we can make the move work.
+			// Search right/left gradually increasing distance to see if we can make the move work.
 
-		Direction dir_right = Direction_TurnByDelta(direction, 4, dirmode_16dirs);
-		Direction dir_left = Direction_TurnByDelta(direction, -4, dirmode_16dirs);
-		Point3 origpt = avatar->getLocation();
+			Direction dir_right = Direction_TurnByDelta(direction, 4, dirmode_16dirs);
+			Direction dir_left = Direction_TurnByDelta(direction, -4, dirmode_16dirs);
+			Point3 origpt = avatar->getLocation();
 
-		int32 dims[3];
-		avatar->getFootpadWorld(dims[0], dims[1], dims[2]);
+			int32 dims[3];
+			avatar->getFootpadWorld(dims[0], dims[1], dims[2]);
 
-		// Double the values in original to match our coordinate space
-		static const int ADJUSTMENTS[] = {0x20, 0x20, 0x40, 0x40, 0x60, 0x60,
-			0x80, 0x80, 0xA0, 0xA0};
+			// Double the values in original to match our coordinate space
+			static const int ADJUSTMENTS[] = {0x20, 0x20, 0x40, 0x40, 0x60, 0x60,
+				0x80, 0x80, 0xA0, 0xA0};
 
-		for (int i = 0; i < ARRAYSIZE(ADJUSTMENTS); i++) {
-			Direction testdir = (i % 2 ? dir_left : dir_right);
-			int32 x = origpt.x + Direction_XFactor(testdir) * ADJUSTMENTS[i];
-			int32 y = origpt.y + Direction_YFactor(testdir) * ADJUSTMENTS[i];
-			int32 z = origpt.z;
+			for (int i = 0; i < ARRAYSIZE(ADJUSTMENTS); i++) {
+				Direction testdir = (i % 2 ? dir_left : dir_right);
+				int32 x = origpt.x + Direction_XFactor(testdir) * ADJUSTMENTS[i];
+				int32 y = origpt.y + Direction_YFactor(testdir) * ADJUSTMENTS[i];
+				int32 z = origpt.z;
 
-			//
-			// Check if we can slide from the original point to a different
-			// start point (otherwise we might pop through walls, lasers, etc).
-			// This is like Item::collideMove, but we want to stop on any blockers
-			// and not trigger any events
-			//
-			bool startvalid = true;
-			Common::List<CurrentMap::SweepItem> collisions;
-			Point3 end(x, y, z);
-			avatar->setLocation(origpt);
-			currentmap->sweepTest(origpt, end, dims, avatar->getShapeInfo()->_flags,
-								  avatar->getObjId(), true, &collisions);
-			for (const auto &collision : collisions) {
-				if (!collision._touching && collision._blocking) {
-					startvalid = false;
-					break;
+				//
+				// Check if we can slide from the original point to a different
+				// start point (otherwise we might pop through walls, lasers, etc).
+				// This is like Item::collideMove, but we want to stop on any blockers
+				// and not trigger any events
+				//
+				bool startvalid = true;
+				Common::List<CurrentMap::SweepItem> collisions;
+				Point3 end(x, y, z);
+				avatar->setLocation(origpt);
+				currentmap->sweepTest(origpt, end, dims, avatar->getShapeInfo()->_flags,
+									  avatar->getObjId(), true, &collisions);
+				for (const auto &collision : collisions) {
+					if (!collision._touching && collision._blocking) {
+						startvalid = false;
+						break;
+					}
+				}
+
+				if (startvalid) {
+					avatar->setLocation(x, y, z);
+					res = avatar->tryAnim(testaction, direction);
+					if (res == Animation::SUCCESS) {
+						// move to starting point for real (trigger fast area updates etc)
+						avatar->setLocation(origpt);
+						avatar->move(x, y, z);
+						break;
+					}
 				}
 			}
 
-			if (startvalid) {
-				avatar->setLocation(x, y, z);
-				res = avatar->tryAnim(testaction, direction);
-				if (res == Animation::SUCCESS) {
-					// move to starting point for real (trigger fast area updates etc)
-					avatar->setLocation(origpt);
-					avatar->move(x, y, z);
-					break;
-				}
+			if (res != Animation::SUCCESS) {
+				// reset location and result (in case it's END_OFF_LAND now)
+				// couldn't find a better move.
+				avatar->setLocation(origpt);
+				res = initialres;
 			}
-		}
-
-		if (res != Animation::SUCCESS) {
-			// reset location and result (in case it's END_OFF_LAND now)
-			// couldn't find a better move.
-			avatar->setLocation(origpt);
-			res = initialres;
 		}
 	}
 
@@ -557,8 +1011,15 @@ void CruAvatarMoverProcess::step(Animation::Sequence action, Direction direction
 
 	bool moving = _isAnimRunningWalking(action);
 
-	if (checkTurn(direction, moving))
+	if (Ultima8Engine::get_instance()->isModernControls()) {
+		avatar->setDir(direction);
+		if (res == Animation::FAILURE && (action == Animation::stand || action == Animation::combatStand)) {
+			avatar->setToStartOfAnim(action);
+			return;
+		}
+	} else if (checkTurn(direction, moving)) {
 		return;
+	}
 
 	//debug(6, "Cru avatar step: picked action %d dir %d (test result %d)", action, direction, res);
 	avatar->doAnim(action, direction);

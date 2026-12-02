@@ -51,6 +51,9 @@ public:
 
 	void clearMovementFlag(uint32 mask) override;
 
+	void onMouseDown(int button, int32 mx, int32 my) override;
+	void onMouseUp(int button) override;
+
 private:
 	/** Try readying or firing weapon. */
 	void tryAttack();
@@ -81,9 +84,20 @@ private:
 	 */
 	uint32 _lastNPCAlertTick;
 
+	/**
+	 * Buffered fire request and last WASD direction for modern controls (not saved).
+	 */
+	bool _pendingFire;
+	uint32 _pendingFireExpireTick;
+	Direction _lastDesiredMoveDir;
+
 	void handleHangingMode() override;
 	void handleCombatMode() override;
 	void handleNormalMode() override;
+
+	bool computeMouseAim(int32 &outCentideg, Direction &outDir) const;
+	void handleModernCombatMode();
+	void handleModernNormalMode();
 
 	void step(Animation::Sequence action, Direction direction, bool adjusted = false);
 
