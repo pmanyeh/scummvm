@@ -47,6 +47,7 @@
 #include "ultima/ultima8/gumps/menu_gump.h"
 #include "ultima/ultima8/gumps/message_box_gump.h"
 #include "ultima/ultima8/gumps/minimap_gump.h"
+#include "ultima/ultima8/gumps/cru_tactical_map_gump.h"
 #include "ultima/ultima8/gumps/quick_bar_gump.h"
 #include "ultima/ultima8/gumps/shape_viewer_gump.h"
 #include "ultima/ultima8/kernel/delay_process.h"
@@ -82,6 +83,7 @@
 #include "ultima/ultima8/world/actors/u8_avatar_mover_process.h"
 #include "ultima/ultima8/world/bobo_boomer_process.h"
 #include "ultima/ultima8/world/crosshair_process.h"
+#include "ultima/ultima8/world/cru_tactical_map.h"
 #include "ultima/ultima8/world/destroy_item_process.h"
 #include "ultima/ultima8/world/egg_hatcher_process.h"
 #include "ultima/ultima8/world/get_object.h"
@@ -126,7 +128,7 @@ Ultima8Engine::Ultima8Engine(OSystem *syst, const Ultima::UltimaGameDescription 
 																							 _configFileMan(nullptr), _saveCount(0), _game(nullptr), _lastError(Common::kNoError),
 																							 _kernel(nullptr), _objectManager(nullptr), _mouse(nullptr), _ucMachine(nullptr),
 																							 _screen(nullptr), _hdScreen(nullptr), _hdScaleX(0x10000), _hdScaleY(0x10000), _hdOcclusionCount(0), _fontManager(nullptr), _localization(nullptr), _paletteManager(nullptr), _gameData(nullptr),
-																							 _world(nullptr), _desktopGump(nullptr), _gameMapGump(nullptr), _avatarMoverProcess(nullptr),
+																							 _world(nullptr), _desktopGump(nullptr), _gameMapGump(nullptr), _avatarMoverProcess(nullptr), _tacticalMap(nullptr),
 																							 _frameSkip(false), _frameLimit(true), _interpolate(true), _animationRate(100),
 																							 _avatarInStasis(false), _cruStasis(false), _showEditorItems(false), _inversion(0),
 																							 _showTouching(false), _hackMoverEnabled(false), _timeOffset(0),
@@ -135,11 +137,15 @@ Ultima8Engine::Ultima8Engine(OSystem *syst, const Ultima::UltimaGameDescription 
 																							 _lerpFactor(256), _inBetweenFrame(false), _crusaderTeleporting(false), _moveKeyFrame(0),
 																							 _highRes(false), _modernControls(false), _smoothCamera(false), _uiDpadNav(false), _hudItemName(false),
 																							 _cheatInvincible(false), _cheatInfiniteAmmo(false), _cheatFreeShop(false), _cheatInfiniteItems(false),
+																							 _tacticalMapEnabled(false), _tacticalMapRadar(true), _tacticalMapReveal(false), _hudMinimapVisible(true),
+																							 _mapOrDatalinkHeld(false), _mapOrDatalinkTriggeredHold(false), _mapOrDatalinkDownMs(0),
 																							 _priorFrameCounterTime(0) {
 	_instance = this;
+	_tacticalMap = new CruTacticalMap();
 }
 
 Ultima8Engine::~Ultima8Engine() {
+	delete _tacticalMap;
 	delete _kernel;
 	delete _objectManager;
 	delete _audioMixer;
@@ -408,6 +414,8 @@ void Ultima8Engine::pauseEngineIntern(bool pause) {
 	// a fatal error on startup (eg missing files)
 	if (_avatarMoverProcess)
 		_avatarMoverProcess->resetMovementFlags();
+	_mapOrDatalinkHeld = false;
+	_mapOrDatalinkTriggeredHold = false;
 
 	// Re-disable OS IME text input when returning to gameplay from GUI dialogs
 	if (!pause)
@@ -1101,7 +1109,11 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 
 	case Common::EVENT_WHEELUP:
 	case Common::EVENT_WHEELDOWN:
-		if (isModernControls() && !modal && !isAvatarInStasis() && isAvatarControlled()) {
+		if (modal) {
+			CruTacticalMapGump *tmapGump = dynamic_cast<CruTacticalMapGump *>(modal);
+			if (tmapGump)
+				tmapGump->onMouseWheel(event.type == Common::EVENT_WHEELUP ? 1 : -1);
+		} else if (isModernControls() && !isAvatarInStasis() && isAvatarControlled()) {
 			MainActor *av = getMainActor();
 			if (av) {
 				if (event.type == Common::EVENT_WHEELUP)
@@ -1113,13 +1125,22 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 		break;
 
 	case Common::EVENT_JOYAXIS_MOTION:
-		if (!modal && _modernControls && _avatarMoverProcess) {
+		if (modal) {
+			CruTacticalMapGump *tmapGump = dynamic_cast<CruTacticalMapGump *>(modal);
+			if (tmapGump)
+				tmapGump->onJoyAxis(event.joystick.axis, event.joystick.position);
+		} else if (_modernControls && _avatarMoverProcess) {
 			_avatarMoverProcess->onJoyAxis(event.joystick.axis, event.joystick.position);
 		}
 		break;
 
 	case Common::EVENT_JOYBUTTON_DOWN:
 		if (modal) {
+			CruTacticalMapGump *tmapGump = dynamic_cast<CruTacticalMapGump *>(modal);
+			if (tmapGump && event.joystick.button != Common::JOYSTICK_BUTTON_A) {
+				if (tmapGump->onJoyButtonDown(event.joystick.button))
+					break;
+			}
 			// Fallback when ScummVM's GUI keymap wasn't initialized (e.g. direct CLI launch):
 			// A always left-clicks at the current cursor position, Y sends Escape.
 			if (event.joystick.button == Common::JOYSTICK_BUTTON_A) {
@@ -1199,7 +1220,17 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 }
 
 void Ultima8Engine::handleDelayedEvents() {
-	// uint32 now = g_system->getMillis();
+	if (_mapOrDatalinkHeld && !_mapOrDatalinkTriggeredHold) {
+		uint32 now = g_system->getMillis();
+		if (now - _mapOrDatalinkDownMs >= 350) {
+			_mapOrDatalinkTriggeredHold = true;
+			if (!isAvatarInStasis() && isAvatarControlled()) {
+				MainActor *av = getMainActor();
+				if (av)
+					av->useInventoryItem(0x4d4);
+			}
+		}
+	}
 
 	_mouse->handleDelayedEvents();
 }
@@ -1391,6 +1422,21 @@ void Ultima8Engine::handleActionDown(KeybindingAction action) {
 				av->useInventoryItem(0x4d4);
 		}
 		break;
+	case ACTION_TACTICAL_MAP:
+		if (GAME_IS_CRUSADER)
+			CruTacticalMapGump::toggle();
+		break;
+	case ACTION_TOGGLE_MINIMAP:
+		if (GAME_IS_CRUSADER && _tacticalMapEnabled)
+			_hudMinimapVisible = !_hudMinimapVisible;
+		break;
+	case ACTION_MAP_OR_DATALINK:
+		if (GAME_IS_CRUSADER) {
+			_mapOrDatalinkHeld = true;
+			_mapOrDatalinkTriggeredHold = false;
+			_mapOrDatalinkDownMs = g_system->getMillis();
+		}
+		break;
 	case ACTION_MENU:
 		// In Crusader escape is also used to stop controlling another NPC
 		if (_world && _world->getControlledNPCNum() != kMainActorId) {
@@ -1493,6 +1539,19 @@ void Ultima8Engine::handleActionUp(KeybindingAction action) {
 	case ACTION_HIGHLIGHT_ITEMS:
 		GameMapGump::Set_highlightItems(false);
 		break;
+	case ACTION_MAP_OR_DATALINK:
+		if (_mapOrDatalinkHeld && !_mapOrDatalinkTriggeredHold) {
+			if (GAME_IS_CRUSADER && _tacticalMapEnabled) {
+				CruTacticalMapGump::toggle();
+			} else if (!isAvatarInStasis() && isAvatarControlled()) {
+				MainActor *av = getMainActor();
+				if (av)
+					av->useInventoryItem(0x4d4);
+			}
+		}
+		_mapOrDatalinkHeld = false;
+		_mapOrDatalinkTriggeredHold = false;
+		break;
 	default:
 		break;
 	}
@@ -1543,10 +1602,13 @@ bool Ultima8Engine::canSaveGameStateCurrently(Common::U32String *msg) {
 
 Common::Error Ultima8Engine::loadGameState(int slot) {
 	Common::Error result = Engine::loadGameState(slot);
-	if (result.getCode() == Common::kNoError)
+	if (result.getCode() == Common::kNoError) {
 		ConfMan.setInt("lastSave", slot);
-	else
+		if (GAME_IS_CRUSADER && _tacticalMap)
+			_tacticalMap->loadSidecar(_targetName, slot);
+	} else {
 		ConfMan.setInt("lastSave", -1);
+	}
 
 	ConfMan.flushToDisk();
 
@@ -1555,6 +1617,10 @@ Common::Error Ultima8Engine::loadGameState(int slot) {
 
 Common::Error Ultima8Engine::saveGameState(int slot, const Common::String &desc, bool isAutosave) {
 	Common::Error result = Engine::saveGameState(slot, desc, isAutosave);
+
+	if (result.getCode() == Common::kNoError && GAME_IS_CRUSADER && _tacticalMap) {
+		_tacticalMap->saveSidecar(_targetName, slot);
+	}
 
 	if (!isAutosave) {
 		if (result.getCode() == Common::kNoError)
@@ -1772,6 +1838,11 @@ bool Ultima8Engine::newGame(int saveSlot) {
 		ConfMan.setInt("lastSave", -1);
 
 	QuickBarGump::updateBars();
+	if (GAME_IS_CRUSADER) {
+		if (_tacticalMap)
+			_tacticalMap->clear();
+		CruTacticalMapHudGump::updateHud();
+	}
 
 	return true;
 }
@@ -1837,6 +1908,9 @@ void Ultima8Engine::applyGameSettings() {
 		ConfMan.registerDefault("cheat_infinite_ammo", false);
 		ConfMan.registerDefault("cheat_free_shop", false);
 		ConfMan.registerDefault("cheat_infinite_items", false);
+		ConfMan.registerDefault("tactical_map", true);
+		ConfMan.registerDefault("tactical_map_radar", true);
+		ConfMan.registerDefault("tactical_map_reveal", false);
 		_modernControls = ConfMan.getBool("modern_controls");
 		_smoothCamera = ConfMan.getBool("smooth_camera");
 		_uiDpadNav = ConfMan.getBool("ui_dpad_nav");
@@ -1845,6 +1919,11 @@ void Ultima8Engine::applyGameSettings() {
 		_cheatInfiniteAmmo = ConfMan.getBool("cheat_infinite_ammo");
 		_cheatFreeShop = ConfMan.getBool("cheat_free_shop");
 		_cheatInfiniteItems = ConfMan.getBool("cheat_infinite_items");
+		_tacticalMapEnabled = ConfMan.getBool("tactical_map");
+		_tacticalMapRadar = ConfMan.getBool("tactical_map_radar");
+		_tacticalMapReveal = ConfMan.getBool("tactical_map_reveal");
+
+		CruTacticalMapHudGump::updateHud();
 
 		Common::Keymapper *keymapper = _eventMan ? _eventMan->getKeymapper() : nullptr;
 		if (keymapper) {
@@ -1860,6 +1939,9 @@ void Ultima8Engine::applyGameSettings() {
 		_cheatInfiniteAmmo = false;
 		_cheatFreeShop = false;
 		_cheatInfiniteItems = false;
+		_tacticalMapEnabled = false;
+		_tacticalMapRadar = false;
+		_tacticalMapReveal = false;
 	}
 }
 
@@ -2046,6 +2128,8 @@ Common::Error Ultima8Engine::loadGameStream(Common::SeekableReadStream *stream) 
 
 	// not saved: created again
 	QuickBarGump::updateBars();
+	if (GAME_IS_CRUSADER)
+		CruTacticalMapHudGump::updateHud();
 
 	return Common::kNoError;
 }

@@ -25,6 +25,7 @@
 #include "ultima/ultima8/games/game_data.h"
 #include "ultima/ultima8/gfx/gump_shape_archive.h"
 #include "ultima/ultima8/gfx/main_shape_archive.h"
+#include "ultima/ultima8/gfx/palette.h"
 #include "ultima/ultima8/gfx/render_surface.h"
 #include "ultima/ultima8/gfx/shape.h"
 #include "ultima/ultima8/gfx/shape_frame.h"
@@ -82,7 +83,8 @@ class CruWeaselLabelButton : public ButtonWidget {
 public:
 	CruWeaselLabelButton(int x, int y, FrameID frame_up, FrameID frame_down,
 	                     const Common::String &label, int fontNum)
-		: ButtonWidget(x, y, frame_up, frame_down, false), _label(label), _fontNum(fontNum) {
+		: ButtonWidget(x, y, frame_up, frame_down, false), _label(label), _fontNum(fontNum),
+		  _labelWidget(nullptr), _lastPressed(false) {
 	}
 
 	void InitGump(Gump *newparent, bool take_focus = true) override {
@@ -97,29 +99,209 @@ public:
 			gameW = font->isHighRes() ? eng->hdToGameX(tw) : tw;
 			gameH = font->isHighRes() ? eng->hdToGameY(th) : th;
 		}
-		int tx = MAX<int>(10, (_dims.width() - gameW) / 2);
-		int ty = MAX<int>(4, (_dims.height() - gameH) / 2);
-		TextWidget *tw = new TextWidget(tx, ty, _label, true, _fontNum);
-		tw->InitGump(this, false);
+
+		buildFrameMask(_shapeUp, _frameNumUp, gameW, gameH, false, _upMask);
+		buildFrameMask(_shapeDown, _frameNumDown, gameW, gameH, true, _downMask);
+
+		_lastPressed = (_frameNum == _frameNumDown);
+		const FrameMask &m = _lastPressed ? _downMask : _upMask;
+		_labelWidget = new TextWidget(m.textX, m.textY, _label, true, _fontNum);
+		_labelWidget->InitGump(this, false);
+	}
+
+	Gump *onMouseDown(int button, int32 mx, int32 my) override {
+		Gump *ret = ButtonWidget::onMouseDown(button, mx, my);
+		syncLabelPosition();
+		return ret;
+	}
+
+	void onMouseUp(int button, int32 mx, int32 my) override {
+		ButtonWidget::onMouseUp(button, mx, my);
+		syncLabelPosition();
 	}
 
 	void PaintThis(RenderSurface *surf, int32 lerp_factor, bool scaled) override {
+		syncLabelPosition();
 		ButtonWidget::PaintThis(surf, lerp_factor, scaled);
-		// Cover only the center English letters while preserving the 3D metallic pill frame
-		int insetX = 14;
-		int insetY = 9;
-		if (_dims.width() > insetX * 2 && _dims.height() > insetY * 2) {
-			bool pressed = (_frameNum == _frameNumDown);
-			uint32 col = pressed ? TEX32_PACK_RGB(0xC0, 0xC0, 0xC0) : TEX32_PACK_RGB(0xEB, 0xEB, 0xEB);
-			surf->fill32(col, insetX, insetY, _dims.width() - insetX * 2, _dims.height() - insetY * 2);
+
+		const FrameMask &m = (_frameNum == _frameNumDown) ? _downMask : _upMask;
+		if (!m.spans.empty()) {
+			for (const RowSpan &s : m.spans) {
+				surf->fill32(m.faceRgb, s.x0, s.y, s.x1 - s.x0 + 1, 1);
+			}
+		} else {
+			// Fallback if shape palette/frame could not be analyzed
+			int insetX = 14;
+			int insetY = 9;
+			if (_dims.width() > insetX * 2 && _dims.height() > insetY * 2) {
+				surf->fill32(m.faceRgb, insetX, insetY, _dims.width() - insetX * 2, _dims.height() - insetY * 2);
+			}
 		}
 	}
 
 	bool coversHighResText() const override { return true; }
 
 private:
+	struct RowSpan {
+		int32 y;
+		int32 x0;
+		int32 x1;
+	};
+	struct FrameMask {
+		Common::Array<RowSpan> spans;
+		uint32 faceRgb = TEX32_PACK_RGB(0xEB, 0xEB, 0xEB);
+		int32 textX = 10;
+		int32 textY = 4;
+	};
+
+	void syncLabelPosition() {
+		bool pressed = (_frameNum == _frameNumDown);
+		if (_labelWidget && pressed != _lastPressed) {
+			_lastPressed = pressed;
+			const FrameMask &m = pressed ? _downMask : _upMask;
+			_labelWidget->Move(m.textX, m.textY);
+		}
+	}
+
+	void buildFrameMask(const Shape *shape, uint32 frameNum, int32 gameW, int32 gameH,
+	                    bool isDown, FrameMask &out) const {
+		out.spans.clear();
+		out.faceRgb = isDown ? TEX32_PACK_RGB(0xDC, 0xDC, 0xDC) : TEX32_PACK_RGB(0xFA, 0xFA, 0xFA);
+		out.textX = MAX<int32>(4, (_dims.width() - gameW) / 2);
+		out.textY = MAX<int32>(2, (_dims.height() - gameH) / 2);
+
+		if (!shape)
+			return;
+		const ShapeFrame *frame = shape->getFrame(frameNum);
+		const Palette *pal = shape->getPalette();
+		if (!frame || !pal || frame->_width <= 8 || frame->_height <= 8)
+			return;
+
+		const int32 w = frame->_width;
+		const int32 h = frame->_height;
+		const int32 total = w * h;
+		Common::Array<byte> bright(total, 0);
+		Common::Array<byte> visited(total, 0);
+
+		for (int32 py = 0; py < h; ++py) {
+			for (int32 px = 0; px < w; ++px) {
+				int32 sx = px - frame->_xoff;
+				int32 sy = py - frame->_yoff;
+				if (!frame->hasPoint(sx, sy))
+					continue;
+				uint8 idx = frame->getPixel(sx, sy);
+				byte r = 0, g = 0, b = 0;
+				pal->get(idx, r, g, b);
+				if (r >= 205 && g >= 205 && b >= 205)
+					bright[py * w + px] = 1;
+			}
+		}
+
+		// Find the largest 4-connected bright component (= exact button pill interior,
+		// automatically sealed off from stray outer metallic bezel highlights).
+		Common::Array<int32> bestComp;
+		Common::Array<int32> curComp;
+		Common::Array<int32> queue;
+		const int32 dirs[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+
+		for (int32 idx0 = 0; idx0 < total; ++idx0) {
+			if (!bright[idx0] || visited[idx0])
+				continue;
+			curComp.clear();
+			queue.clear();
+			visited[idx0] = 1;
+			queue.push_back(idx0);
+			for (uint head = 0; head < queue.size(); ++head) {
+				int32 cur = queue[head];
+				curComp.push_back(cur);
+				int32 cx = cur % w;
+				int32 cy = cur / w;
+				for (int d = 0; d < 4; ++d) {
+					int32 nx = cx + dirs[d][0];
+					int32 ny = cy + dirs[d][1];
+					if (nx < 0 || nx >= w || ny < 0 || ny >= h)
+						continue;
+					int32 nidx = ny * w + nx;
+					if (bright[nidx] && !visited[nidx]) {
+						visited[nidx] = 1;
+						queue.push_back(nidx);
+					}
+				}
+			}
+			if (curComp.size() > bestComp.size())
+				bestComp = curComp;
+		}
+
+		if (bestComp.size() < 64)
+			return;
+
+		// Build per-row min/max X strictly from the largest bright component + average RGB
+		Common::Array<int32> rowMin(h, w);
+		Common::Array<int32> rowMax(h, -1);
+		uint64 sumR = 0, sumG = 0, sumB = 0;
+		for (int32 p : bestComp) {
+			int32 px = p % w;
+			int32 py = p / w;
+			if (px < rowMin[py]) rowMin[py] = px;
+			if (px > rowMax[py]) rowMax[py] = px;
+			uint8 idx = frame->getPixel(px - frame->_xoff, py - frame->_yoff);
+			byte r = 0, g = 0, b = 0;
+			pal->get(idx, r, g, b);
+			sumR += r;
+			sumG += g;
+			sumB += b;
+		}
+
+		byte avgR = (byte)(sumR / bestComp.size());
+		byte avgG = (byte)(sumG / bestComp.size());
+		byte avgB = (byte)(sumB / bestComp.size());
+		out.faceRgb = TEX32_PACK_RGB(avgR, avgG, avgB);
+
+		Common::Array<RowSpan> rawRows;
+		for (int32 py = 0; py < h; ++py) {
+			if (rowMax[py] >= rowMin[py])
+				rawRows.push_back({ py, rowMin[py], rowMax[py] });
+		}
+		if (rawRows.size() < 5)
+			return;
+
+		// Compute area-weighted centroid of the pill face so text tracks up/down/diagonal shift exactly
+		double weightSum = 0.0;
+		double cxSum = 0.0;
+		double cySum = 0.0;
+		for (const RowSpan &r : rawRows) {
+			double rw = (double)(r.x1 - r.x0 + 1);
+			weightSum += rw;
+			cxSum += ((double)(r.x0 + r.x1) * 0.5) * rw;
+			cySum += (double)r.y * rw;
+		}
+
+		// Trim 1px top/bottom/sides to preserve the original 3D metallic pill bevel
+		uint spanStart = 1;
+		uint spanEnd = (rawRows.size() > 2) ? (rawRows.size() - 1) : rawRows.size();
+		for (uint i = spanStart; i < spanEnd; ++i) {
+			const RowSpan &r = rawRows[i];
+			int32 lx = r.x0 + 1 - frame->_xoff;
+			int32 rx = r.x1 - 1 - frame->_xoff;
+			int32 ly = r.y - frame->_yoff;
+			if (rx >= lx)
+				out.spans.push_back({ ly, lx, rx });
+		}
+
+		if (weightSum > 0.0) {
+			double cx = cxSum / weightSum - frame->_xoff;
+			double cy = cySum / weightSum - frame->_yoff;
+			out.textX = (int32)floor(cx - (double)gameW * 0.5 + 0.5);
+			out.textY = (int32)floor(cy - (double)gameH * 0.5 + 0.5);
+		}
+	}
+
 	Common::String _label;
 	int _fontNum;
+	TextWidget *_labelWidget;
+	bool _lastPressed;
+	FrameMask _upMask;
+	FrameMask _downMask;
 };
 } // End of anonymous namespace
 

@@ -100,6 +100,8 @@ static const KeybindingRecord CRUSADER_KEYS[] = {
 	{ ACTION_ROLL_RIGHT, "ROLL_RIGHT", _s("Roll right"), "PAGEUP", "KP3" },
 	{ ACTION_TOGGLE_CROUCH, "TOGGLE_CROUCH", _s("Toggle crouch"), "KP5", nullptr },
 	{ ACTION_MOVE_STEP, "MOVE_STEP", _s("Side step / Advance / Retreat"), "LALT", "JOY_RIGHT_SHOULDER" },
+	{ ACTION_TACTICAL_MAP, "TACTICAL_MAP", _s("Open tactical map"), "n", nullptr },
+	{ ACTION_TOGGLE_MINIMAP, "TOGGLE_MINIMAP", _s("Toggle HUD minimap"), nullptr, nullptr },
 	{ ACTION_NONE, nullptr, nullptr, nullptr, nullptr }
 };
 
@@ -123,7 +125,10 @@ static const KeybindingRecord CRUSADER_MODERN_KEYS[] = {
 	{ ACTION_USE_SELECTION, "USE_SELECTION", _s("Use selected target"), "KP_ENTER", nullptr },
 	{ ACTION_PREV_WEAPON, "PREV_WEAPON", _s("Previous weapon"), nullptr, "JOY_UP" },
 	{ ACTION_NEXT_WEAPON, "NEXT_WEAPON", _s("Next weapon"), "q", "KP_MULTIPLY", "JOY_DOWN" },
-	{ ACTION_USE_DATALINK, "USE_DATALINK", _s("Open DataLink"), "TAB", "JOY_BACK" },
+	{ ACTION_TACTICAL_MAP, "TACTICAL_MAP", _s("Open tactical map"), "TAB", nullptr },
+	{ ACTION_TOGGLE_MINIMAP, "TOGGLE_MINIMAP", _s("Toggle HUD minimap"), "n", nullptr },
+	{ ACTION_USE_DATALINK, "USE_DATALINK", _s("Open DataLink"), "k", nullptr },
+	{ ACTION_MAP_OR_DATALINK, "MAP_OR_DATALINK", _s("Tactical map (tap) / DataLink (hold)"), "JOY_BACK", nullptr },
 	{ ACTION_USE_MEDIKIT, "USE_MEDIKIT", _s("Use medikit"), "1", "m" },
 	{ ACTION_USE_ENERGYCUBE, "USE_ENERGYCUBE", _s("Use energy cube"), "2", nullptr },
 	{ ACTION_PREV_INVENTORY, "PREV_INVENTORY", _s("Previous inventory item"), nullptr, "JOY_LEFT" },

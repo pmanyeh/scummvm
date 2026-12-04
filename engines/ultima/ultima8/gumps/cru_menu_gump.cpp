@@ -21,7 +21,6 @@
 
 #include "ultima/ultima8/gumps/cru_menu_gump.h"
 
-#include "engines/dialogs.h"
 #include "ultima/ultima8/audio/music_process.h"
 #include "ultima/ultima8/games/cru_game.h"
 #include "ultima/ultima8/games/game.h"
@@ -309,12 +308,10 @@ void CruMenuGump::selectEntry(int entry) {
 	case 3: // Load/Save Game
 		Ultima8Engine::get_instance()->saveGameDialog();
 		break;
-	case 4: {
-		// Options - show the ScummVM options dialog
-		GUI::ConfigDialog dlg;
-		dlg.runModal();
-	}
-	break;
+	case 4:
+		// Options - open config dialog and immediately apply audio/engine/backend settings
+		Ultima8Engine::get_instance()->openConfigDialog();
+		break;
 	case 5: { // Credits
 		CruGame *game = dynamic_cast<CruGame *>(Game::get_instance());
 		assert(game);

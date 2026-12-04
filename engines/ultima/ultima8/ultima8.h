@@ -52,6 +52,7 @@ class FontManager;
 class Localization;
 class Mouse;
 class AvatarMoverProcess;
+class CruTacticalMap;
 class Texture;
 class AudioMixer;
 class ConfigFileManager;
@@ -125,6 +126,7 @@ private:
 	GameMapGump *_gameMapGump;
 	InverterGump *_inverterGump;
 	AvatarMoverProcess *_avatarMoverProcess;
+	CruTacticalMap *_tacticalMap;
 
 	// Various dependency flags
 	// Timing stuff
@@ -141,6 +143,13 @@ private:
 	bool _cheatInfiniteAmmo; //!< Crusader runtime-only infinite ammo & energy cheat
 	bool _cheatFreeShop;     //!< Crusader runtime-only free Weasel shop cheat
 	bool _cheatInfiniteItems; //!< Crusader runtime-only infinite consumable items cheat
+	bool _tacticalMapEnabled; //!< Crusader runtime-only tactical map & HUD radar
+	bool _tacticalMapRadar;   //!< Crusader tactical map enemy/NPC radar blips
+	bool _tacticalMapReveal;  //!< Crusader tactical map full reveal (false = fog of war)
+	bool _hudMinimapVisible;  //!< Runtime toggle for top-right HUD minimap visibility
+	bool _mapOrDatalinkHeld;  //!< Gamepad Back hold tracking (tap = map, hold = DataLink)
+	bool _mapOrDatalinkTriggeredHold;
+	uint32 _mapOrDatalinkDownMs;
 	bool _frameSkip;         //!< Set to true to enable frame skipping (default false)
 	bool _frameLimit;        //!< Set to true to enable frame limiting (default true)
 	bool _interpolate;       //!< Set to true to enable interpolation (default true)
@@ -464,6 +473,27 @@ public:
 	}
 	bool isCheatInfiniteItems() const {
 		return _cheatInfiniteItems;
+	}
+	bool isTacticalMap() const {
+		return _tacticalMapEnabled;
+	}
+	bool isTacticalMapRadar() const {
+		return _tacticalMapRadar;
+	}
+	void setTacticalMapRadar(bool enabled) {
+		_tacticalMapRadar = enabled;
+	}
+	bool isTacticalMapReveal() const {
+		return _tacticalMapReveal;
+	}
+	void setTacticalMapReveal(bool enabled) {
+		_tacticalMapReveal = enabled;
+	}
+	bool isHudMinimapVisible() const {
+		return _hudMinimapVisible;
+	}
+	void setHudMinimapVisible(bool visible) {
+		_hudMinimapVisible = visible;
 	}
 };
 

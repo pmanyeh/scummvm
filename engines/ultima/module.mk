@@ -500,6 +500,7 @@ MODULE_OBJS += \
 	ultima8/gumps/cru_pickup_gump.o \
 	ultima8/gumps/cru_stat_gump.o \
 	ultima8/gumps/cru_status_gump.o \
+	ultima8/gumps/cru_tactical_map_gump.o \
 	ultima8/gumps/cru_weapon_gump.o \
 	ultima8/gumps/damage_gump.o \
 	ultima8/gumps/desktop_gump.o \
@@ -563,6 +564,7 @@ MODULE_OBJS += \
 	ultima8/world/container.o \
 	ultima8/world/create_item_process.o \
 	ultima8/world/crosshair_process.o \
+	ultima8/world/cru_tactical_map.o \
 	ultima8/world/current_map.o \
 	ultima8/world/damage_info.o \
 	ultima8/world/destroy_item_process.o \

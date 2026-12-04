@@ -250,7 +250,7 @@ static const ADExtraGuiOptionsMap optionsList[] = {
 		{
 			// See CruAvatarMoverProcess and Ultima8::MetaEngine::initKeymaps
 			_s("Modern controls (\xE7\x8F\xBE\xE4\xBB\xA3\xE6\x93\x8D\xE6\x8E\xA7\xE6\xA8\xA1\xE5\xBC\x8F)"),
-			_s("WASD movement, 16-direction mouse aiming, left-click fire, right-click aim/strafe, E to interact, Tab for DataLink."),
+			_s("WASD movement, 16-direction mouse aiming, left-click fire, right-click aim/strafe, E to interact, Tab for tactical map, K for DataLink."),
 			"modern_controls",
 			true,
 			0,
@@ -336,6 +336,42 @@ static const ADExtraGuiOptionsMap optionsList[] = {
 			_s("Cheat: Infinite inventory items (\xE5\xAF\x86\xE6\x8A\x80\xEF\xBC\x9A\xE9\x81\x93\xE5\x85\xB7\xE7\x84\xA1\xE9\x99\x90\xE4\xBD\xBF\xE7\x94\xA8)"),
 			_s("Using consumable items (medkits, energy cubes, bombs, etc.) does not decrease their quantity."),
 			"cheat_infinite_items",
+			false,
+			0,
+			0
+		}
+	},
+	{
+		GAMEOPTION_TACTICAL_MAP,
+		{
+			// Runtime-only tactical radar minimap & full map modal (no savegame format change)
+			_s("Tactical map & HUD radar (\xE6\x88\xB0\xE8\xA1\x93\xE5\x9C\xB0\xE5\x9C\x96\xE8\x88\x87\xE5\xB0\x8F\xE5\x9C\xB0\xE5\x9C\x96\xE9\x9B\xB7\xE9\x81\x94)"),
+			_s("Shows a translucent isometric blueprint minimap in the top-right corner and allows opening the full tactical map (Tab / gamepad Back)."),
+			"tactical_map",
+			true,
+			0,
+			0
+		}
+	},
+	{
+		GAMEOPTION_TACTICAL_MAP_RADAR,
+		{
+			// Toggle enemy/NPC radar blips on the tactical map
+			_s("Tactical map: Enemy/NPC radar (\xE5\x9C\xB0\xE5\x9C\x96\xE9\x9B\xB7\xE9\x81\x94\xE9\xA1\xAF\xE7\xA4\xBA\xE6\x95\xB5\xE6\x88\x91\xE8\xA8\x8A\xE8\x99\x9F)"),
+			_s("Displays hostile enemy/turret blips (within sensor range) and friendly NPCs on the tactical map."),
+			"tactical_map_radar",
+			true,
+			0,
+			0
+		}
+	},
+	{
+		GAMEOPTION_TACTICAL_MAP_REVEAL,
+		{
+			// Toggle full map reveal vs fog-of-war exploration
+			_s("Tactical map: Reveal full map (\xE5\x9C\xB0\xE5\x9C\x96\xE5\x85\xA8\xE5\x9C\x96\xE9\xA1\xAF\xE7\xA4\xBA\xEF\xBC\x8F\xE9\x97\x9C\xE9\x96\x89\xE8\xBF\xB7\xE9\x9C\xA7)"),
+			_s("Reveals the entire current level layout without fog of war. Can also be toggled inside the full tactical map."),
+			"tactical_map_reveal",
 			false,
 			0,
 			0
