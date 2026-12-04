@@ -20,9 +20,13 @@
  */
 
 
+#include "common/algorithm.h"
 #include "ultima/ultima8/audio/audio_process.h"
 #include "ultima/ultima8/ultima8.h"
+#include "ultima/ultima8/gumps/game_map_gump.h"
+#include "ultima/ultima8/kernel/mouse.h"
 #include "ultima/ultima8/world/actors/main_actor.h"
+#include "ultima/ultima8/world/camera_process.h"
 #include "ultima/ultima8/world/item_selection_process.h"
 #include "ultima/ultima8/world/item_factory.h"
 #include "ultima/ultima8/world/world.h"
@@ -39,6 +43,69 @@ ItemSelectionProcess *ItemSelectionProcess::_instance = nullptr;
 static const uint32 SELECTOR_SHAPE = 0x5a3;
 static const uint16 SELECT_FAILED_SFX_REMORSE = 0xb0;
 static const uint16 SELECT_FAILED_SFX_REGRET = 0x1a7;
+static const int REBEL_BASE_MAP = 40;
+
+static bool _isSelectableItem(const Item *item) {
+	if (!item || item->hasFlags(Item::FLG_HANGING))
+		return false;
+
+	const ShapeInfo *info = item->getShapeInfo();
+	uint16 family = item->getFamily();
+	return (item->getShape() == 0x4ed || family == ShapeInfo::SF_CRUWEAPON ||
+			family == ShapeInfo::SF_CRUAMMO || family == ShapeInfo::SF_CRUBOMB ||
+			family == ShapeInfo::SF_CRUINVITEM ||
+			(info && (info->_flags & ShapeInfo::SI_CRU_SELECTABLE)));
+}
+
+static bool _isItemInInteractRange(const Item *item, int32 ax, int32 ay, int32 az) {
+	if (!item)
+		return false;
+
+	Point3 loc = item->getLocation();
+	int32 xd = 0, yd = 0, zd = 0;
+	item->getFootpadWorld(xd, yd, zd);
+
+	// Distance to closest XY point on the item's world footpad so large consoles/panels
+	// are equally reachable from every side, while keeping original 0x100 reach.
+	int32 nx = CLIP<int32>(ax, loc.x - xd, loc.x);
+	int32 ny = CLIP<int32>(ay, loc.y - yd, loc.y);
+	int32 iz = loc.z;
+
+	return (abs(nx - ax) <= 0x100 && abs(ny - ay) <= 0x100 &&
+			(iz - az) < 0x50 && (az - iz) < 0x18);
+}
+
+static int64 _itemDistSqXY(const Item *item, int32 ax, int32 ay) {
+	Point3 loc = item->getLocation();
+	int32 xd = 0, yd = 0, zd = 0;
+	item->getFootpadWorld(xd, yd, zd);
+
+	int64 dx = static_cast<int64>(CLIP<int32>(ax, loc.x - xd, loc.x)) - ax;
+	int64 dy = static_cast<int64>(CLIP<int32>(ay, loc.y - yd, loc.y)) - ay;
+	return dx * dx + dy * dy;
+}
+
+static void _useInteractItem(Item *item, MainActor *actor) {
+	if (!item)
+		return;
+
+	const ShapeInfo *info = item->getShapeInfo();
+	if ((info && (info->_flags & ShapeInfo::SI_CRU_SELECTABLE)) ||
+		dynamic_cast<Actor *>(item)) {
+		item->callUsecodeEvent_use();
+	} else if (actor) {
+		actor->addItemCru(item, true);
+	}
+}
+
+static void _playSelectFailedSFX() {
+	AudioProcess *audio = AudioProcess::get_instance();
+	assert(audio);
+	// Play the "beeboop" selection failed sound.
+	uint16 sfxno = GAME_IS_REGRET ? SELECT_FAILED_SFX_REGRET : SELECT_FAILED_SFX_REMORSE;
+	if (!audio->isSFXPlaying(sfxno))
+		audio->playSFX(sfxno, 0x10, 0, 1);
+}
 
 DEFINE_RUNTIME_CLASSTYPE_CODE(ItemSelectionProcess)
 
@@ -78,35 +145,19 @@ bool ItemSelectionProcess::selectNextItem(bool grab) {
 	for (unsigned int i = 0; i < uclist.getSize(); ++i) {
 		ObjId itemid = uclist.getuint16(i);
 		Item *item = getItem(itemid);
-		if (!item)
+		if (!item || !_isSelectableItem(item))
 			continue;
 
-		const ShapeInfo *info = item->getShapeInfo();
-
-		// Maybe this can be done with a loopscript,
-		// but this is how the game does it..
-		if (item->hasFlags(Item::FLG_HANGING))
+		if (!_isItemInInteractRange(item, _ax, _ay, _az))
 			continue;
-		uint16 family = item->getFamily();
-		if (item->getShape() == 0x4ed || family == ShapeInfo::SF_CRUWEAPON ||
-			family == ShapeInfo::SF_CRUAMMO || family == ShapeInfo::SF_CRUBOMB ||
-			family == ShapeInfo::SF_CRUINVITEM ||
-			(info && (info->_flags & ShapeInfo::SI_CRU_SELECTABLE))) {
 
-			Point3 c = item->getCentre();
-			int32 iz = item->getZ();
-			if (abs(c.x - _ax) > 0x100 || abs(c.y - _ay) > 0x100 ||
-				(iz - _az) >= 0x50 || (_az - iz) >= 0x18)
-				continue;
-
-			candidates.push_back(item);
-			if (grab) {
-				const ShapeInfo *info_g = item->getShapeInfo();
-				if (!info_g || !(info_g->_flags & ShapeInfo::SI_CRU_SELECTABLE)) {
-					MainActor *actor = getMainActor();
-					if (actor)
-						actor->addItemCru(item, true);
-				}
+		candidates.push_back(item);
+		if (grab) {
+			const ShapeInfo *info_g = item->getShapeInfo();
+			if (!info_g || !(info_g->_flags & ShapeInfo::SI_CRU_SELECTABLE)) {
+				MainActor *actor = getMainActor();
+				if (actor)
+					actor->addItemCru(item, true);
 			}
 		}
 	}
@@ -117,27 +168,32 @@ bool ItemSelectionProcess::selectNextItem(bool grab) {
 	}
 
 	if (candidates.size() < 1) {
-		AudioProcess *audio = AudioProcess::get_instance();
-		assert(audio);
-		// Play the "beeboop" selection failed sound.
-		uint16 sfxno = GAME_IS_REGRET ? SELECT_FAILED_SFX_REGRET : SELECT_FAILED_SFX_REMORSE;
-		if (!audio->isSFXPlaying(sfxno))
-			audio->playSFX(sfxno, 0x10, 0, 1);
+		_playSelectFailedSFX();
 		clearSelection();
 		return false;
 	}
+
+	// Sort candidates nearest-first in modern controls (deterministic ObjId tie-break for cycling)
+	if (Ultima8Engine::get_instance()->isModernControls()) {
+		Common::sort(candidates.begin(), candidates.end(), [this](const Item *a, const Item *b) {
+			int64 da = _itemDistSqXY(a, _ax, _ay);
+			int64 db = _itemDistSqXY(b, _ax, _ay);
+			if (da != db)
+				return da < db;
+			return a->getObjId() < b->getObjId();
+		});
+	}
+
 	Item *item = candidates[0];
 	if (_selectedItem) {
 		// Pick the next item
-		int offset = 0;
-		for (const auto *c : candidates) {
-			ObjId num = c->getObjId();
-			if (_selectedItem == num) {
-				offset++;
+		uint offset = 0;
+		for (uint i = 0; i < candidates.size(); ++i) {
+			if (candidates[i]->getObjId() == _selectedItem) {
+				offset = (i + 1) % candidates.size();
 				break;
 			}
 		}
-		offset = offset % candidates.size();
 		item = candidates[offset];
 	}
 
@@ -150,16 +206,116 @@ void ItemSelectionProcess::useSelectedItem() {
 		return;
 	Item *item = getItem(_selectedItem);
 	if (item) {
-		const ShapeInfo *info = item->getShapeInfo();
-		if (info && (info->_flags & ShapeInfo::SI_CRU_SELECTABLE)) {
-			item->callUsecodeEvent_use();
-		} else {
-			MainActor *actor = getMainActor();
-			if (actor)
-				actor->addItemCru(item, true);
-		}
+		_useInteractItem(item, getMainActor());
 	}
 	clearSelection();
+}
+
+bool ItemSelectionProcess::smartUseItem() {
+	if (_selectedItem) {
+		useSelectedItem();
+		return true;
+	}
+
+	MainActor *mainactor = getMainActor();
+	CurrentMap *currentmap = World::get_instance()->getCurrentMap();
+	Ultima8Engine *engine = Ultima8Engine::get_instance();
+	if (!mainactor || !currentmap || !engine)
+		return false;
+
+	Point3 pt = mainactor->getCentre();
+	int32 ax = pt.x;
+	int32 ay = pt.y;
+	int32 az = mainactor->getZ();
+
+	// 1. Prefer the exact interactive item directly under the mouse cursor (if in range)
+	int32 mx = 0, my = 0;
+	bool hasCursor = false;
+	if (Mouse::get_instance()) {
+		Mouse::get_instance()->getMouseCoords(mx, my);
+		hasCursor = true;
+		Gump *desktop = engine->getDesktopGump();
+		if (desktop) {
+			ObjId cursorObjId = desktop->TraceObjId(mx, my);
+			Item *cursorItem = getItem(cursorObjId);
+			if (cursorItem) {
+				bool isRebelNPC = (mainactor->getMapNum() == REBEL_BASE_MAP &&
+								   dynamic_cast<Actor *>(cursorItem) != nullptr &&
+								   cursorItem != mainactor);
+				if ((_isSelectableItem(cursorItem) || isRebelNPC) &&
+					_isItemInInteractRange(cursorItem, ax, ay, az)) {
+					_useInteractItem(cursorItem, mainactor);
+					clearSelection();
+					return true;
+				}
+			}
+		}
+	}
+
+	// 2. Otherwise search all nearby interactable items within range
+	UCList uclist(2);
+	LOOPSCRIPT(script, LS_TOKEN_TRUE);
+	currentmap->areaSearch(&uclist, script, sizeof(script), mainactor, 0x200, false);
+
+	Common::Array<Item *> candidates;
+	const bool inRebelBase = (mainactor->getMapNum() == REBEL_BASE_MAP);
+	for (unsigned int i = 0; i < uclist.getSize(); ++i) {
+		Item *item = getItem(uclist.getuint16(i));
+		if (!item)
+			continue;
+		bool isRebelNPC = (inRebelBase && dynamic_cast<Actor *>(item) != nullptr && item != mainactor);
+		if (!_isSelectableItem(item) && !isRebelNPC)
+			continue;
+		if (!_isItemInInteractRange(item, ax, ay, az))
+			continue;
+		candidates.push_back(item);
+	}
+
+	if (candidates.empty()) {
+		_playSelectFailedSFX();
+		clearSelection();
+		return false;
+	}
+
+	// 2a. If cursor is right near a candidate's screen center (within 28px), pick closest to cursor
+	Item *chosen = nullptr;
+	GameMapGump *gameMap = engine->getGameMapGump();
+	if (hasCursor && gameMap) {
+		int32 cmx = mx, cmy = my;
+		gameMap->ScreenSpaceToGump(cmx, cmy);
+		Point3 cam = CameraProcess::GetCameraLocation();
+		const int32 kCursorSnapRadiusSq = 28 * 28;
+		int32 bestCursorDistSq = kCursorSnapRadiusSq + 1;
+
+		for (Item *cand : candidates) {
+			Point3 c = cand->getCentre();
+			int32 gx = (c.x - c.y) / 4 - (cam.x - cam.y) / 4;
+			int32 gy = ((c.x + c.y) / 8 - c.z) - ((cam.x + cam.y) / 8 - cam.z);
+			int32 dx = gx - cmx;
+			int32 dy = gy - cmy;
+			int32 distSq = dx * dx + dy * dy;
+			if (distSq < bestCursorDistSq) {
+				bestCursorDistSq = distSq;
+				chosen = cand;
+			}
+		}
+	}
+
+	// 2b. Otherwise pick the candidate closest to Silencer
+	if (!chosen) {
+		int64 bestDistSq = -1;
+		for (Item *cand : candidates) {
+			int64 d = _itemDistSqXY(cand, ax, ay);
+			if (!chosen || d < bestDistSq || (d == bestDistSq && cand->getObjId() < chosen->getObjId())) {
+				bestDistSq = d;
+				chosen = cand;
+			}
+		}
+	}
+
+	_useInteractItem(chosen, mainactor);
+	clearSelection();
+	return true;
 }
 
 void ItemSelectionProcess::avatarMoved() {
@@ -171,7 +327,8 @@ void ItemSelectionProcess::avatarMoved() {
 	// Only clear if actor has moved a little
 	if (item && mainactor) {
 		Point3 a = mainactor->getCentre();
-		uint32 range = MAX(abs(a.x - _ax), MAX(abs(a.y - _ay), abs(a.z - _az)));
+		int32 az = mainactor->getZ();
+		uint32 range = MAX(abs(a.x - _ax), MAX(abs(a.y - _ay), abs(az - _az)));
 		if (range > 16)
 			clearSelection();
 	}

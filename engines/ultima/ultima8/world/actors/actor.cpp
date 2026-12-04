@@ -1000,10 +1000,15 @@ void Actor::receiveHitCru(uint16 other, Direction dir, int damage, uint16 damage
 			}
 		}
 	} else {
-		damage = receiveShieldHit(damage, damage_type);
+		if (_objId == kMainActorId && Ultima8Engine::get_instance()->isCheatInvincible()) {
+			damage = 0;
+		} else {
+			damage = receiveShieldHit(damage, damage_type);
+		}
 	}
 
-	if (hasActorFlags(ACT_IMMORTAL | ACT_INVINCIBLE))
+	if (hasActorFlags(ACT_IMMORTAL | ACT_INVINCIBLE) ||
+		(_objId == kMainActorId && Ultima8Engine::get_instance()->isCheatInvincible()))
 		damage = 0;
 
 	if (damage > _hitPoints)
@@ -2267,6 +2272,10 @@ uint32 Actor::I_setHp(const uint8 *args, unsigned int /*argsize*/) {
 	ARG_UINT16(hp);
 	if (!actor) return 0;
 
+	if (GAME_IS_CRUSADER && actor->getObjId() == kMainActorId &&
+		Ultima8Engine::get_instance()->isCheatInvincible() && hp < actor->getHP())
+		return 0;
+
 	actor->setHP(hp);
 	return 0;
 }
@@ -2290,6 +2299,10 @@ uint32 Actor::I_setMana(const uint8 *args, unsigned int /*argsize*/) {
 	ARG_ACTOR_FROM_PTR(actor);
 	ARG_SINT16(mp);
 	if (!actor) return 0;
+
+	if (GAME_IS_CRUSADER && actor->getObjId() == kMainActorId &&
+		Ultima8Engine::get_instance()->isCheatInfiniteAmmo() && mp < actor->getMana())
+		return 0;
 
 	actor->setMana(mp);
 	return 0;

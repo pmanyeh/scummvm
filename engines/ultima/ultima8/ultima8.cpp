@@ -41,6 +41,8 @@
 #include "ultima/ultima8/gfx/render_surface.h"
 #include "ultima/ultima8/gumps/container_gump.h"
 #include "ultima/ultima8/gumps/game_map_gump.h"
+#include "ultima/ultima8/gumps/keypad_gump.h"
+#include "ultima/ultima8/gumps/weasel_gump.h"
 #include "ultima/ultima8/gumps/inverter_gump.h"
 #include "ultima/ultima8/gumps/menu_gump.h"
 #include "ultima/ultima8/gumps/message_box_gump.h"
@@ -131,7 +133,9 @@ Ultima8Engine::Ultima8Engine(OSystem *syst, const Ultima::UltimaGameDescription 
 																							 _hasCheated(false), _cheatsEnabled(false),
 																							 _fontOverride(false), _fontAntialiasing(false), _audioMixer(0), _inverterGump(nullptr),
 																							 _lerpFactor(256), _inBetweenFrame(false), _crusaderTeleporting(false), _moveKeyFrame(0),
-																							 _highRes(false), _modernControls(false), _priorFrameCounterTime(0) {
+																							 _highRes(false), _modernControls(false), _smoothCamera(false), _uiDpadNav(false), _hudItemName(false),
+																							 _cheatInvincible(false), _cheatInfiniteAmmo(false), _cheatFreeShop(false), _cheatInfiniteItems(false),
+																							 _priorFrameCounterTime(0) {
 	_instance = this;
 }
 
@@ -684,6 +688,16 @@ Common::Error Ultima8Engine::runGame() {
 				_lerpFactor = 256;
 		}
 
+		// Sync GUI/Game keymap before polling so the very first gamepad/key event
+		// after a modal opens or closes uses the right keymap.
+		if (_desktopGump && _eventMan) {
+			Gump *curModal = dynamic_cast<ModalGump *>(_desktopGump->GetFocusChild());
+			if (!curModal)
+				curModal = _desktopGump->FindGump<ModalGump>();
+			_eventMan->getKeymapper()->setEnabledKeymapType(
+				curModal ? Common::Keymap::kKeymapTypeGui : Common::Keymap::kKeymapTypeGame);
+		}
+
 		// get & handle all events in queue
 		while (_isRunning && pollEvent(event)) {
 			handleEvent(event);
@@ -1053,6 +1067,8 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 
 	case Common::EVENT_MOUSEMOVE:
 		_mouse->setMouseCoords(event.mouse.x, event.mouse.y);
+		if (!modal && _avatarMoverProcess)
+			_avatarMoverProcess->onMouseMove();
 		break;
 
 	case Common::EVENT_LBUTTONDOWN:
@@ -1087,8 +1103,80 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 	case Common::EVENT_WHEELDOWN:
 		if (isModernControls() && !modal && !isAvatarInStasis() && isAvatarControlled()) {
 			MainActor *av = getMainActor();
-			if (av)
-				av->nextWeapon();
+			if (av) {
+				if (event.type == Common::EVENT_WHEELUP)
+					av->prevWeapon();
+				else
+					av->nextWeapon();
+			}
+		}
+		break;
+
+	case Common::EVENT_JOYAXIS_MOTION:
+		if (!modal && _modernControls && _avatarMoverProcess) {
+			_avatarMoverProcess->onJoyAxis(event.joystick.axis, event.joystick.position);
+		}
+		break;
+
+	case Common::EVENT_JOYBUTTON_DOWN:
+		if (modal) {
+			// Fallback when ScummVM's GUI keymap wasn't initialized (e.g. direct CLI launch):
+			// A always left-clicks at the current cursor position, Y sends Escape.
+			if (event.joystick.button == Common::JOYSTICK_BUTTON_A) {
+				_mouse->buttonDown(Mouse::BUTTON_LEFT);
+				break;
+			}
+			if (event.joystick.button == Common::JOYSTICK_BUTTON_Y) {
+				modal->OnKeyDown(Common::KEYCODE_ESCAPE, 0);
+				break;
+			}
+			if (_uiDpadNav) {
+				KeypadGump *keypad = dynamic_cast<KeypadGump *>(modal);
+				WeaselGump *weasel = dynamic_cast<WeaselGump *>(modal);
+				switch (event.joystick.button) {
+				case Common::JOYSTICK_BUTTON_DPAD_UP:
+					modal->OnKeyDown(Common::KEYCODE_UP, 0);
+					break;
+				case Common::JOYSTICK_BUTTON_DPAD_DOWN:
+					modal->OnKeyDown(Common::KEYCODE_DOWN, 0);
+					break;
+				case Common::JOYSTICK_BUTTON_DPAD_LEFT:
+					modal->OnKeyDown(Common::KEYCODE_LEFT, 0);
+					break;
+				case Common::JOYSTICK_BUTTON_DPAD_RIGHT:
+					modal->OnKeyDown(Common::KEYCODE_RIGHT, 0);
+					break;
+				case Common::JOYSTICK_BUTTON_B:
+					if (keypad) {
+						modal->OnKeyDown(keypad->hasDigits() ? Common::KEYCODE_BACKSPACE : Common::KEYCODE_ESCAPE, 0);
+					} else {
+						modal->OnKeyDown(Common::KEYCODE_ESCAPE, 0);
+					}
+					break;
+				case Common::JOYSTICK_BUTTON_X:
+					if (keypad) {
+						modal->OnKeyDown(Common::KEYCODE_BACKSPACE, 0);
+					} else if (weasel) {
+						modal->OnKeyDown(Common::KEYCODE_TAB, 0);
+					}
+					break;
+				case Common::JOYSTICK_BUTTON_START:
+					modal->OnKeyDown(Common::KEYCODE_RETURN, 0);
+					break;
+				case Common::JOYSTICK_BUTTON_LEFT_SHOULDER:
+					if (weasel)
+						modal->OnKeyDown(Common::KEYCODE_LEFT, 0);
+					break;
+				default:
+					break;
+				}
+			}
+		}
+		break;
+
+	case Common::EVENT_JOYBUTTON_UP:
+		if (modal && event.joystick.button == Common::JOYSTICK_BUTTON_A) {
+			_mouse->buttonUp(Mouse::BUTTON_LEFT);
 		}
 		break;
 
@@ -1199,10 +1287,22 @@ void Ultima8Engine::handleActionDown(KeybindingAction action) {
 			av->callUsecodeEvent_use();
 		}
 		break;
+	case ACTION_PREV_WEAPON:
+		if (!isAvatarInStasis() && isAvatarControlled()) {
+			MainActor *av = getMainActor();
+			av->prevWeapon();
+		}
+		break;
 	case ACTION_NEXT_WEAPON:
 		if (!isAvatarInStasis() && isAvatarControlled()) {
 			MainActor *av = getMainActor();
 			av->nextWeapon();
+		}
+		break;
+	case ACTION_PREV_INVENTORY:
+		if (!isAvatarInStasis() && isAvatarControlled()) {
+			MainActor *av = getMainActor();
+			av->prevInvItem();
 		}
 		break;
 	case ACTION_NEXT_INVENTORY:
@@ -1280,8 +1380,7 @@ void Ultima8Engine::handleActionDown(KeybindingAction action) {
 
 			ItemSelectionProcess *proc = ItemSelectionProcess::get_instance();
 			if (proc) {
-				if (proc->getSelectedItem() || proc->selectNextItem(false))
-					proc->useSelectedItem();
+				proc->smartUseItem();
 			}
 		}
 		break;
@@ -1731,7 +1830,21 @@ void Ultima8Engine::applyGameSettings() {
 
 	if (GAME_IS_CRUSADER) {
 		ConfMan.registerDefault("modern_controls", true);
+		ConfMan.registerDefault("smooth_camera", true);
+		ConfMan.registerDefault("ui_dpad_nav", true);
+		ConfMan.registerDefault("hud_item_name", true);
+		ConfMan.registerDefault("cheat_invincible", false);
+		ConfMan.registerDefault("cheat_infinite_ammo", false);
+		ConfMan.registerDefault("cheat_free_shop", false);
+		ConfMan.registerDefault("cheat_infinite_items", false);
 		_modernControls = ConfMan.getBool("modern_controls");
+		_smoothCamera = ConfMan.getBool("smooth_camera");
+		_uiDpadNav = ConfMan.getBool("ui_dpad_nav");
+		_hudItemName = ConfMan.getBool("hud_item_name");
+		_cheatInvincible = ConfMan.getBool("cheat_invincible");
+		_cheatInfiniteAmmo = ConfMan.getBool("cheat_infinite_ammo");
+		_cheatFreeShop = ConfMan.getBool("cheat_free_shop");
+		_cheatInfiniteItems = ConfMan.getBool("cheat_infinite_items");
 
 		Common::Keymapper *keymapper = _eventMan ? _eventMan->getKeymapper() : nullptr;
 		if (keymapper) {
@@ -1740,6 +1853,13 @@ void Ultima8Engine::applyGameSettings() {
 		}
 	} else {
 		_modernControls = false;
+		_smoothCamera = false;
+		_uiDpadNav = false;
+		_hudItemName = false;
+		_cheatInvincible = false;
+		_cheatInfiniteAmmo = false;
+		_cheatFreeShop = false;
+		_cheatInfiniteItems = false;
 	}
 }
 

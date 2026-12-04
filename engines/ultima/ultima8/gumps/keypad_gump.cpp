@@ -20,8 +20,10 @@
  */
 
 #include "common/events.h"
+#include "common/system.h"
 
 #include "ultima/ultima8/audio/audio_process.h"
+#include "ultima/ultima8/ultima8.h"
 #include "ultima/ultima8/gumps/keypad_gump.h"
 #include "ultima/ultima8/games/game_data.h"
 #include "ultima/ultima8/gfx/gump_shape_archive.h"
@@ -29,6 +31,7 @@
 #include "ultima/ultima8/kernel/mouse.h"
 #include "ultima/ultima8/gumps/widgets/button_widget.h"
 #include "ultima/ultima8/usecode/uc_process.h"
+#include "ultima/ultima8/world/get_object.h"
 
 namespace Ultima {
 namespace Ultima8 {
@@ -47,7 +50,7 @@ static const uint16 SFXNO_DEL = 0x3a;
 
 
 KeypadGump::KeypadGump(int targetValue, uint16 ucnotifypid): ModalGump(0, 0, 5, 5),
-		_value(0), _targetValue(targetValue), _ucNotifyPid(ucnotifypid) {
+		_focusIdx(-1), _value(0), _targetValue(targetValue), _ucNotifyPid(ucnotifypid) {
 	Mouse *mouse = Mouse::get_instance();
 	mouse->pushMouseCursor(Mouse::MOUSE_HAND);
 	for (int i = 0; i < 12; i++) {
@@ -88,9 +91,28 @@ void KeypadGump::PaintThis(RenderSurface *surf, int32 lerp_factor, bool scaled) 
 	Gump::PaintThis(surf, lerp_factor, scaled);
 }
 
+void KeypadGump::focusButton(int idx) {
+	if (idx < 0 || idx >= 12)
+		return;
+	_focusIdx = idx;
+	Gump *btn = getGump(_buttons[idx]);
+	if (!btn)
+		return;
+	Common::Rect32 dims = btn->getDims();
+	int32 sx = dims.left + dims.width() / 2;
+	int32 sy = dims.top + dims.height() / 2;
+	btn->GumpToScreenSpace(sx, sy);
+	Mouse::get_instance()->setMouseCoords(sx, sy);
+	Ultima8Engine *engine = Ultima8Engine::get_instance();
+	if (engine)
+		g_system->warpMouse(engine->gameToHDX(sx), engine->gameToHDY(sy));
+}
+
 bool KeypadGump::OnKeyDown(int key, int mod) {
 	uint16 sfxno = 0;
 	bool shouldclose = false;
+	Ultima8Engine *engine = Ultima8Engine::get_instance();
+	bool dpadNav = engine && engine->isUIDpadNav();
 
 	switch (key) {
 	case Common::KEYCODE_ESCAPE:
@@ -99,9 +121,11 @@ bool KeypadGump::OnKeyDown(int key, int mod) {
 		break;
 	case Common::KEYCODE_BACKSPACE:
 		_value /= 10;
+		updateDigitDisplay();
 		sfxno = SFXNO_DEL;
 		break;
 	case Common::KEYCODE_RETURN:
+	case Common::KEYCODE_KP_ENTER:
 		if (_value == _targetValue || _value == CHEAT_CODE_VAL) {
 			sfxno = SFXNO_CORRECT;
 			_value = _targetValue;
@@ -112,6 +136,36 @@ bool KeypadGump::OnKeyDown(int key, int mod) {
 			SetResult(0);
 		}
 		shouldclose = true;
+		break;
+	case Common::KEYCODE_UP:
+	case Common::KEYCODE_DOWN:
+	case Common::KEYCODE_LEFT:
+	case Common::KEYCODE_RIGHT:
+		if (dpadNav) {
+			if (_focusIdx < 0) {
+				focusButton(0);
+			} else {
+				int col = _focusIdx % 3;
+				int row = _focusIdx / 3;
+				if (key == Common::KEYCODE_UP)
+					row = (row + 3) % 4;
+				else if (key == Common::KEYCODE_DOWN)
+					row = (row + 1) % 4;
+				else if (key == Common::KEYCODE_LEFT)
+					col = (col + 2) % 3;
+				else if (key == Common::KEYCODE_RIGHT)
+					col = (col + 1) % 3;
+				focusButton(row * 3 + col);
+			}
+		}
+		break;
+	case Common::KEYCODE_SPACE:
+		if (dpadNav && _focusIdx >= 0) {
+			Gump *btn = getGump(_buttons[_focusIdx]);
+			if (btn)
+				ChildNotify(btn, ButtonWidget::BUTTON_CLICK);
+			return true;
+		}
 		break;
 	case Common::KEYCODE_0:
 	case Common::KEYCODE_1:
@@ -124,6 +178,20 @@ bool KeypadGump::OnKeyDown(int key, int mod) {
 	case Common::KEYCODE_8:
 	case Common::KEYCODE_9:
 		onDigit(key - (int)Common::KEYCODE_0);
+		updateDigitDisplay();
+		sfxno = SFXNO_BUTTON;
+		break;
+	case Common::KEYCODE_KP0:
+	case Common::KEYCODE_KP1:
+	case Common::KEYCODE_KP2:
+	case Common::KEYCODE_KP3:
+	case Common::KEYCODE_KP4:
+	case Common::KEYCODE_KP5:
+	case Common::KEYCODE_KP6:
+	case Common::KEYCODE_KP7:
+	case Common::KEYCODE_KP8:
+	case Common::KEYCODE_KP9:
+		onDigit(key - (int)Common::KEYCODE_KP0);
 		updateDigitDisplay();
 		sfxno = SFXNO_BUTTON;
 		break;
@@ -152,7 +220,7 @@ void KeypadGump::onDigit(int digit) {
 void KeypadGump::ChildNotify(Gump *child, uint32 message) {
 	bool update = true;
 	bool shouldclose = false;
-	if (message == ButtonWidget::BUTTON_CLICK) {
+	if (message == ButtonWidget::BUTTON_CLICK || message == ButtonWidget::BUTTON_DOUBLE) {
 		uint16 sfxno = SFXNO_BUTTON;
 		int buttonNo = child->GetIndex();
 		if (buttonNo < 9) {

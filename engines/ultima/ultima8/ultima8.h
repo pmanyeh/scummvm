@@ -134,6 +134,13 @@ private:
 
 	bool _highRes;			 //!< Set to true to enable larger screen size
 	bool _modernControls;    //!< Crusader modern controls (WASD + mouse aim/fire)
+	bool _smoothCamera;      //!< Crusader smooth camera follow when camera_on_player is enabled
+	bool _uiDpadNav;         //!< D-pad / arrow-key cursor snap navigation in Keypad & Weasel UIs
+	bool _hudItemName;       //!< Show selected inventory item name above Crusader status bar
+	bool _cheatInvincible;   //!< Crusader runtime-only god mode cheat
+	bool _cheatInfiniteAmmo; //!< Crusader runtime-only infinite ammo & energy cheat
+	bool _cheatFreeShop;     //!< Crusader runtime-only free Weasel shop cheat
+	bool _cheatInfiniteItems; //!< Crusader runtime-only infinite consumable items cheat
 	bool _frameSkip;         //!< Set to true to enable frame skipping (default false)
 	bool _frameLimit;        //!< Set to true to enable frame limiting (default true)
 	bool _interpolate;       //!< Set to true to enable interpolation (default true)
@@ -436,6 +443,27 @@ public:
 	}
 	bool isModernControls() const {
 		return _modernControls;
+	}
+	bool isSmoothCamera() const {
+		return _smoothCamera;
+	}
+	bool isUIDpadNav() const {
+		return _uiDpadNav;
+	}
+	bool isHudItemName() const {
+		return _hudItemName;
+	}
+	bool isCheatInvincible() const {
+		return _cheatInvincible;
+	}
+	bool isCheatInfiniteAmmo() const {
+		return _cheatInfiniteAmmo;
+	}
+	bool isCheatFreeShop() const {
+		return _cheatFreeShop;
+	}
+	bool isCheatInfiniteItems() const {
+		return _cheatInfiniteItems;
 	}
 };
 

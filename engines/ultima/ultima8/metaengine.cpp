@@ -37,6 +37,8 @@ struct KeybindingRecord {
 	const char *_desc;
 	const char *_input1;
 	const char *_input2;
+	const char *_input3;
+	const char *_input4;
 };
 
 static const KeybindingRecord COMMON_KEYS[] = {
@@ -105,26 +107,30 @@ static const KeybindingRecord CRUSADER_MODERN_KEYS[] = {
 	{ ACTION_QUICKSAVE, "QUICKSAVE", _s("Quick save"), "F1", nullptr },
 	{ ACTION_SAVE, "SAVE", _s("Save game"), "F5", nullptr },
 	{ ACTION_LOAD, "LOAD", _s("Load game"), "F7", nullptr },
-	{ ACTION_MENU, "MENU", _s("Game menu"), "ESCAPE", "JOY_Y" },
+	{ ACTION_MENU, "MENU", _s("Game menu"), "ESCAPE", "JOY_START" },
 	{ ACTION_MOVE_UP, "MOVE_UP", _s("Move up"), "w", "UP" },
 	{ ACTION_MOVE_DOWN, "MOVE_DOWN", _s("Move down"), "s", "DOWN" },
 	{ ACTION_MOVE_LEFT, "MOVE_LEFT", _s("Move left"), "a", "LEFT" },
 	{ ACTION_MOVE_RIGHT, "MOVE_RIGHT", _s("Move right"), "d", "RIGHT" },
-	{ ACTION_MOVE_RUN, "MOVE_RUN", _s("Run / Sprint"), "LSHIFT", "JOY_RIGHT_TRIGGER" },
-	{ ACTION_MODERN_DODGE, "MODERN_DODGE", _s("Roll / Jump"), "SPACE", "JOY_RIGHT_SHOULDER" },
-	{ ACTION_TOGGLE_CROUCH, "TOGGLE_CROUCH", _s("Toggle crouch"), "c", "LCTRL" },
-	{ ACTION_SMART_USE, "SMART_USE", _s("Interact / Use nearby"), "e", "RETURN" },
+	{ ACTION_MOVE_RUN, "MOVE_RUN", _s("Run / Sprint"), "LSHIFT", "JOY_LEFT_SHOULDER", "JOY_LEFT_STICK" },
+	{ ACTION_ATTACK, "ATTACK", _s("Fire weapon (gamepad)"), nullptr, "JOY_RIGHT_TRIGGER" },
+	{ ACTION_MODERN_AIM, "MODERN_AIM", _s("Aim & Strafe (gamepad)"), nullptr, "JOY_LEFT_TRIGGER" },
+	{ ACTION_MODERN_DODGE, "MODERN_DODGE", _s("Roll / Jump"), "SPACE", "JOY_B", "JOY_RIGHT_SHOULDER" },
+	{ ACTION_TOGGLE_CROUCH, "TOGGLE_CROUCH", _s("Toggle crouch"), "c", "LCTRL", "JOY_RIGHT_STICK" },
+	{ ACTION_SMART_USE, "SMART_USE", _s("Interact / Use nearby"), "e", "RETURN", "JOY_A" },
 	{ ACTION_GRAB_ITEMS, "GRAB_ITEM", _s("Grab nearby items"), "g", nullptr },
 	{ ACTION_SELECT_ITEMS, "SELECT_ITEM", _s("Cycle nearby target"), "r", "KP_PLUS" },
 	{ ACTION_USE_SELECTION, "USE_SELECTION", _s("Use selected target"), "KP_ENTER", nullptr },
-	{ ACTION_NEXT_WEAPON, "NEXT_WEAPON", _s("Cycle weapon"), "q", "KP_MULTIPLY" },
-	{ ACTION_USE_DATALINK, "USE_DATALINK", _s("Open DataLink"), "TAB", nullptr },
+	{ ACTION_PREV_WEAPON, "PREV_WEAPON", _s("Previous weapon"), nullptr, "JOY_UP" },
+	{ ACTION_NEXT_WEAPON, "NEXT_WEAPON", _s("Next weapon"), "q", "KP_MULTIPLY", "JOY_DOWN" },
+	{ ACTION_USE_DATALINK, "USE_DATALINK", _s("Open DataLink"), "TAB", "JOY_BACK" },
 	{ ACTION_USE_MEDIKIT, "USE_MEDIKIT", _s("Use medikit"), "1", "m" },
 	{ ACTION_USE_ENERGYCUBE, "USE_ENERGYCUBE", _s("Use energy cube"), "2", nullptr },
-	{ ACTION_NEXT_INVENTORY, "NEXT_INVENTORY", _s("Cycle inventory item"), "3", "i" },
-	{ ACTION_USE_INVENTORY, "USE_INVENTORY", _s("Use inventory item"), "4", "u" },
-	{ ACTION_DETONATE_BOMB, "DETONATE_BOMB", _s("Detonate bomb"), "b", nullptr },
-	{ ACTION_COMBAT, "COMBAT", _s("Toggle combat stance"), "x", "JOY_X" },
+	{ ACTION_PREV_INVENTORY, "PREV_INVENTORY", _s("Previous inventory item"), nullptr, "JOY_LEFT" },
+	{ ACTION_NEXT_INVENTORY, "NEXT_INVENTORY", _s("Next inventory item"), "3", "i", "JOY_RIGHT" },
+	{ ACTION_USE_INVENTORY, "USE_INVENTORY", _s("Use inventory item"), "4", "u", "JOY_X" },
+	{ ACTION_DETONATE_BOMB, "DETONATE_BOMB", _s("Detonate bomb"), "b", "JOY_Y" },
+	{ ACTION_COMBAT, "COMBAT", _s("Toggle combat stance"), "x", nullptr },
 	{ ACTION_CAMERA_AVATAR, "CAMERA_AVATAR", _s("Center camera on Silencer"), "z", nullptr },
 	{ ACTION_HIGHLIGHT_ITEMS, "HIGHLIGHT_ITEMS", _s("Highlight items"), "h", nullptr },
 	{ ACTION_DROP_WEAPON, "DROP_WEAPON", _s("Drop weapon"), "C+d", nullptr },
@@ -208,14 +214,36 @@ Common::KeymapArray MetaEngine::initKeymaps(const Common::String &gameId) {
 		act = new Common::Action(Common::kStandardActionLeftClick, _("Fire / Left click"));
 		act->setLeftClickEvent();
 		act->addDefaultInputMapping("MOUSE_LEFT");
-		act->addDefaultInputMapping("JOY_A");
 		modernMap->addAction(act);
 
 		act = new Common::Action(Common::kStandardActionRightClick, _("Aim & Strafe / Right click"));
 		act->setRightClickEvent();
 		act->addDefaultInputMapping("MOUSE_RIGHT");
-		act->addDefaultInputMapping("JOY_B");
 		modernMap->addAction(act);
+
+		// True analog left-stick movement (avoids half-axis Start/End stick-rebound bug,
+		// applies circular deadzone, and overrides VirtualMouse during gameplay only).
+		struct AnalogMoveDef {
+			const char *id;
+			const char *desc;
+			const char *input;
+			byte axisTag;
+		};
+		static const AnalogMoveDef kAnalogMoves[] = {
+			{ "ANALOG_MOVE_UP",    _s("Move up (left stick)"),    "JOY_LEFT_STICK_Y-", 100 },
+			{ "ANALOG_MOVE_DOWN",  _s("Move down (left stick)"),  "JOY_LEFT_STICK_Y+", 101 },
+			{ "ANALOG_MOVE_LEFT",  _s("Move left (left stick)"),  "JOY_LEFT_STICK_X-", 102 },
+			{ "ANALOG_MOVE_RIGHT", _s("Move right (left stick)"), "JOY_LEFT_STICK_X+", 103 }
+		};
+		for (int i = 0; i < ARRAYSIZE(kAnalogMoves); ++i) {
+			act = new Common::Action(kAnalogMoves[i].id, _(kAnalogMoves[i].desc));
+			Common::Event axisEv;
+			axisEv.type = Common::EVENT_JOYAXIS_MOTION;
+			axisEv.joystick.axis = kAnalogMoves[i].axisTag;
+			act->setEvent(axisEv);
+			act->addDefaultInputMapping(kAnalogMoves[i].input);
+			modernMap->addAction(act);
+		}
 
 		for (const KeybindingRecord *r = CRUSADER_MODERN_KEYS; r->_id; ++r) {
 			act = new Common::Action(r->_id, _(r->_desc));
@@ -224,6 +252,10 @@ Common::KeymapArray MetaEngine::initKeymaps(const Common::String &gameId) {
 				act->addDefaultInputMapping(r->_input1);
 			if (r->_input2)
 				act->addDefaultInputMapping(r->_input2);
+			if (r->_input3)
+				act->addDefaultInputMapping(r->_input3);
+			if (r->_input4)
+				act->addDefaultInputMapping(r->_input4);
 			modernMap->addAction(act);
 		}
 	}

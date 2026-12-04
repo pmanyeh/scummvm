@@ -56,15 +56,17 @@ public:
 	virtual void clearMovementFlag(uint32 mask) {
 		_movementFlags &= ~mask;
 	}
-	void resetMovementFlags() {
+	virtual void resetMovementFlags() {
 		_movementFlags = 0;
 	}
 	virtual void onMouseDown(int button, int32 mx, int32 my);
 	virtual void onMouseUp(int button);
+	virtual void onMouseMove() {}
+	virtual void onJoyAxis(int axis, int16 position) {}
 
 	// Return true if handled, false if not.
-	bool onActionDown(KeybindingAction action);
-	bool onActionUp(KeybindingAction action);
+	virtual bool onActionDown(KeybindingAction action);
+	virtual bool onActionUp(KeybindingAction action);
 
 	enum MovementFlags {
 		MOVE_MOUSE_DIRECTION = 0x001,

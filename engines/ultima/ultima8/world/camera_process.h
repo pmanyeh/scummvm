@@ -117,6 +117,13 @@ private:
 
 	int32 _lastFrameNum;
 
+	// Runtime-only smooth follow state for Crusader camera_on_player (not saved)
+	double _smoothX;
+	double _smoothY;
+	double _smoothZ;
+	bool _smoothInit;
+	uint32 _lastSmoothMs;
+
 	static CameraProcess *_camera;
 	static int32 _earthquake;
 	static int32 _eqX, _eqY;

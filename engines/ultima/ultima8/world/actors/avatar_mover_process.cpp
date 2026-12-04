@@ -304,6 +304,9 @@ bool AvatarMoverProcess::onActionDown(KeybindingAction action) {
 	case ACTION_MODERN_DODGE:
 		setMovementFlag(MOVE_MODERN_DODGE);
 		break;
+	case ACTION_MODERN_AIM:
+		setMovementFlag(MOVE_MODERN_AIM);
+		break;
 	default:
 		handled = false;
 	}
@@ -376,6 +379,9 @@ bool AvatarMoverProcess::onActionUp(KeybindingAction action) {
 		break;
 	case ACTION_MODERN_DODGE:
 		// Cleared when handled
+		break;
+	case ACTION_MODERN_AIM:
+		clearMovementFlag(MOVE_MODERN_AIM);
 		break;
 	default:
 		handled = false;

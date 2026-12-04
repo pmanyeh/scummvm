@@ -471,7 +471,7 @@ Point3 Item::getCentre() const {
 		pt.y -= shapeinfo->_y * 16;
 	}
 
-	pt.y += shapeinfo->_z * 4;
+	pt.z += shapeinfo->_z * 4;
 	return pt;
 }
 

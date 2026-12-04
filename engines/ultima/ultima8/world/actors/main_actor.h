@@ -147,11 +147,13 @@ public:
 		return _activeInvItem;
 	}
 
-	//! Swap to the next active weapon (Crusader)
+	//! Swap to the next / previous active weapon (Crusader)
 	void nextWeapon();
+	void prevWeapon();
 
-	//! Swap to the next inventory item (Crusader)
+	//! Swap to the next / previous inventory item (Crusader)
 	void nextInvItem();
+	void prevInvItem();
 
 	//! Drop the current weapon (Crusader)
 	void dropWeapon();

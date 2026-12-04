@@ -19,6 +19,7 @@
  *
  */
 
+#include "common/system.h"
 #include "ultima/ultima8/world/camera_process.h"
 #include "ultima/ultima8/world/world.h"
 #include "ultima/ultima8/world/current_map.h"
@@ -43,7 +44,8 @@ int32 CameraProcess::_eqY = 0;
 
 CameraProcess::CameraProcess() : Process(), _s(),
 	_e(), _time(0), _elapsed(0),
-	_itemNum(0), _lastFrameNum(0) {
+	_itemNum(0), _lastFrameNum(0),
+	_smoothX(0.0), _smoothY(0.0), _smoothZ(0.0), _smoothInit(false), _lastSmoothMs(0) {
 }
 
 CameraProcess::~CameraProcess() {
@@ -76,6 +78,7 @@ void CameraProcess::moveToLocation(const Point3 &p) {
 	}
 
 	_s.x = _s.y = _s.z = _time = _elapsed = _lastFrameNum = 0;
+	_smoothInit = false;
 	_eqX = _eqY = _earthquake = 0;
 	_e = p;
 	_s = GetCameraLocation();
@@ -113,7 +116,8 @@ Point3 CameraProcess::GetCameraLocation() {
 
 // Track item, do nothing
 CameraProcess::CameraProcess(uint16 _itemnum) :
-	_e(), _time(0), _elapsed(0), _itemNum(_itemnum), _lastFrameNum(0) {
+	_e(), _time(0), _elapsed(0), _itemNum(_itemnum), _lastFrameNum(0),
+	_smoothX(0.0), _smoothY(0.0), _smoothZ(0.0), _smoothInit(false), _lastSmoothMs(0) {
 	_s = GetCameraLocation();
 
 	if (_itemNum) {
@@ -132,13 +136,15 @@ CameraProcess::CameraProcess(uint16 _itemnum) :
 
 // Stay over point
 CameraProcess::CameraProcess(const Point3 &p) :
-	_e(p), _time(0), _elapsed(0), _itemNum(0), _lastFrameNum(0) {
+	_e(p), _time(0), _elapsed(0), _itemNum(0), _lastFrameNum(0),
+	_smoothX(0.0), _smoothY(0.0), _smoothZ(0.0), _smoothInit(false), _lastSmoothMs(0) {
 	_s = GetCameraLocation();
 }
 
 // Scroll
 CameraProcess::CameraProcess(const Point3 &p, int32 time) :
-	_e(p), _time(time), _elapsed(0), _itemNum(0), _lastFrameNum(0) {
+	_e(p), _time(time), _elapsed(0), _itemNum(0), _lastFrameNum(0),
+	_smoothX(0.0), _smoothY(0.0), _smoothZ(0.0), _smoothInit(false), _lastSmoothMs(0) {
 	_s = GetCameraLocation();
 	debug(10, "Scrolling from (%d, %d,%d) to (%d, %d, %d) in %d frames",
 		_s.x, _s.y, _s.z, _e.x, _e.y, _e.z,  _time);
@@ -194,6 +200,8 @@ void CameraProcess::itemMoved() {
 		_s.y = _e.y = pt.y;
 		_e.z = pt.z;
 		_s.z = _e.z += 20;
+		if (maxdist > 0x140)
+			_smoothInit = false;
 		World::get_instance()->getCurrentMap()->updateFastArea(_s, _e);
 	}
 }
@@ -201,44 +209,122 @@ void CameraProcess::itemMoved() {
 Point3 CameraProcess::GetLerped(int32 factor, bool noupdate) {
 	Point3 pt;
 	if (_time == 0) {
-		if (!noupdate) {
+		bool useSmoothFollow = false;
+		if (GAME_IS_CRUSADER && _itemNum != 0 && Ultima8Engine::get_instance()->isSmoothCamera()) {
+			const Actor *controlled = getControlledActor();
+			if (controlled && _itemNum == controlled->getObjId())
+				useSmoothFollow = true;
+		}
+		if (!useSmoothFollow) {
+			_smoothInit = false;
+		}
 
-			bool inBetween = true;
+		if (useSmoothFollow) {
+			// Reconstruct world coords from isometric (u = x - y, v = x + y, z), rounding u to 4
+			// and v to 8 so camSx = u/4 and camSy = v/8 - z never bounce +/-1px vertically.
+			auto isoToPoint = [](double u, double v, double z) -> Point3 {
+				int32 iu = static_cast<int32>(floor(u / 4.0 + 0.5)) * 4;
+				int32 iv = static_cast<int32>(floor(v / 8.0 + 0.5)) * 8;
+				int32 iz = static_cast<int32>(floor(z + 0.5));
+				return Point3((iu + iv) / 2, (iv - iu) / 2, iz);
+			};
 
-			if (_lastFrameNum != _elapsed) {
-				// No lerping if we missed a frame
-				if ((_elapsed - _lastFrameNum) > 1) factor = 256;
-				_lastFrameNum = _elapsed;
-				inBetween = false;
-			}
+			if (!noupdate) {
+				bool tickAdvanced = (_lastFrameNum != _elapsed);
+				if (!_smoothInit || tickAdvanced) {
+					int32 tickDelta = tickAdvanced ? (_elapsed - _lastFrameNum) : 0;
+					_lastFrameNum = _elapsed;
 
-			if (!inBetween) {
-				_s = _e;
-
-				if (_itemNum) {
 					Item *item = getItem(_itemNum);
-					// Got it
 					if (item) {
 						item->setExtFlag(Item::EXT_CAMERA);
 						_s = _e;
 						_e = item->getLocation();
 						_e.z += 20; //!!constant
 					}
-				}
-				// Update the fast area
-				World::get_instance()->getCurrentMap()->updateFastArea(_s, _e);
-			}
-		}
 
-		if (factor == 256) {
-			pt = _e;
-		} else if (factor == 0) {
-			pt = _s;
+					double targetU = static_cast<double>(_e.x - _e.y);
+					double targetV = static_cast<double>(_e.x + _e.y);
+					double targetZ = static_cast<double>(_e.z);
+
+					if (!_smoothInit) {
+						_smoothX = targetU;
+						_smoothY = targetV;
+						_smoothZ = targetZ;
+						_smoothInit = true;
+					} else {
+						double du = targetU - _smoothX;
+						double dv = targetV - _smoothY;
+						double dz = targetZ - _smoothZ;
+						// Snap immediately on teleports or large cuts
+						if (fabs(du) > 640.0 || fabs(dv) > 640.0 || fabs(dz) > 128.0) {
+							_smoothX = targetU;
+							_smoothY = targetV;
+							_smoothZ = targetZ;
+						} else if (!Kernel::get_instance()->isPaused() && tickDelta > 0) {
+							double dt = MIN<double>(tickDelta / static_cast<double>(Kernel::TICKS_PER_SECOND), 0.1);
+							double alpha = 1.0 - exp(-10.0 * dt);
+							_smoothX += du * alpha;
+							_smoothY += dv * alpha;
+							_smoothZ += dz * alpha;
+							if (fabs(targetU - _smoothX) < 1.0) _smoothX = targetU;
+							if (fabs(targetV - _smoothY) < 1.0) _smoothY = targetV;
+							if (fabs(targetZ - _smoothZ) < 0.5) _smoothZ = targetZ;
+						}
+					}
+
+					pt = isoToPoint(_smoothX, _smoothY, _smoothZ);
+					World::get_instance()->getCurrentMap()->updateFastArea(pt, _e);
+				} else {
+					// In-between render frame on 60/120Hz displays: keep camera locked to
+					// the same 30Hz game tick as Silencer to prevent sub-tick vibration/blur.
+					pt = isoToPoint(_smoothX, _smoothY, _smoothZ);
+				}
+			} else if (_smoothInit) {
+				pt = isoToPoint(_smoothX, _smoothY, _smoothZ);
+			} else {
+				pt = _e;
+			}
 		} else {
-			// This way while possibly slower is more accurate
-			pt.x = ((_s.x * (256 - factor) + _e.x * factor) >> 8);
-			pt.y = ((_s.y * (256 - factor) + _e.y * factor) >> 8);
-			pt.z = ((_s.z * (256 - factor) + _e.z * factor) >> 8);
+			if (!noupdate) {
+
+				bool inBetween = true;
+
+				if (_lastFrameNum != _elapsed) {
+					// No lerping if we missed a frame
+					if ((_elapsed - _lastFrameNum) > 1) factor = 256;
+					_lastFrameNum = _elapsed;
+					inBetween = false;
+				}
+
+				if (!inBetween) {
+					_s = _e;
+
+					if (_itemNum) {
+						Item *item = getItem(_itemNum);
+						// Got it
+						if (item) {
+							item->setExtFlag(Item::EXT_CAMERA);
+							_s = _e;
+							_e = item->getLocation();
+							_e.z += 20; //!!constant
+						}
+					}
+					// Update the fast area
+					World::get_instance()->getCurrentMap()->updateFastArea(_s, _e);
+				}
+			}
+
+			if (factor == 256) {
+				pt = _e;
+			} else if (factor == 0) {
+				pt = _s;
+			} else {
+				// This way while possibly slower is more accurate
+				pt.x = ((_s.x * (256 - factor) + _e.x * factor) >> 8);
+				pt.y = ((_s.y * (256 - factor) + _e.y * factor) >> 8);
+				pt.z = ((_s.z * (256 - factor) + _e.z * factor) >> 8);
+			}
 		}
 	} else {
 		// Do a quadratic interpolation here of velocity (maybe), but not yet
@@ -278,7 +364,7 @@ Point3 CameraProcess::GetLerped(int32 factor, bool noupdate) {
 uint16 CameraProcess::findRoof(int32 factor) {
 	int32 earthquake_old = _earthquake;
 	_earthquake = 0;
-	Point3 pt = GetLerped(factor);
+	Point3 pt = GetLerped(factor, true);
 	_earthquake = earthquake_old;
 
 	// Camera box based on 2x2x2 footpad to avoid floor detected as roof
@@ -324,6 +410,7 @@ bool CameraProcess::loadData(Common::ReadStream *rs, uint32 version) {
 	_eqY = static_cast<int32>(rs->readUint32LE()); //static
 
 	_camera = this; //static
+	_smoothInit = false;
 
 	return true;
 }

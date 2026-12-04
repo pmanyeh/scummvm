@@ -718,6 +718,21 @@ static uint16 getIdOfNextItemInList(const Common::Array<Item *> &items, uint16 c
 	return items[i % n]->getObjId();
 }
 
+static uint16 getIdOfPrevItemInList(const Common::Array<Item *> &items, uint16 current) {
+	const int n = items.size();
+	if (n == 0)
+		return 0;
+	if (n == 1)
+		return items[0]->getObjId();
+
+	for (int i = 0; i < n; i++) {
+		if (items[i]->getObjId() == current) {
+			return items[(i + n - 1) % n]->getObjId();
+		}
+	}
+	return items[n - 1]->getObjId();
+}
+
 void MainActor::nextWeapon() {
 	Common::Array<Item *> weapons;
 	getItemsWithShapeFamily(weapons, ShapeInfo::SF_CRUWEAPON, true);
@@ -728,6 +743,20 @@ void MainActor::nextWeapon() {
 		if (isBusy()) {
 			// Corner case - need to stop active "stand"
 			// animation to correct it.
+			Kernel::get_instance()->killProcesses(_objId, ActorAnimProcess::ACTOR_ANIM_PROC_TYPE, true);
+		}
+		doAnim(Animation::combatStand, dir_current);
+	}
+}
+
+void MainActor::prevWeapon() {
+	Common::Array<Item *> weapons;
+	getItemsWithShapeFamily(weapons, ShapeInfo::SF_CRUWEAPON, true);
+	_activeWeapon = getIdOfPrevItemInList(weapons, _activeWeapon);
+
+	// Update combat stance in case we switched big/small weapon.
+	if (_lastAnim == Animation::combatStand) {
+		if (isBusy()) {
 			Kernel::get_instance()->killProcesses(_objId, ActorAnimProcess::ACTOR_ANIM_PROC_TYPE, true);
 		}
 		doAnim(Animation::combatStand, dir_current);
@@ -755,6 +784,18 @@ void MainActor::nextInvItem() {
 			items.push_back(credits);
 	}
 	_activeInvItem = getIdOfNextItemInList(items, _activeInvItem);
+}
+
+void MainActor::prevInvItem() {
+	Common::Array<Item *> items;
+	getItemsWithShapeFamily(items, ShapeInfo::SF_CRUINVITEM, true);
+	getItemsWithShapeFamily(items, ShapeInfo::SF_CRUBOMB, true);
+	if (GAME_IS_REMORSE) {
+		Item *credits = getFirstItemWithShape(0x4ed, true);
+		if (credits)
+			items.push_back(credits);
+	}
+	_activeInvItem = getIdOfPrevItemInList(items, _activeInvItem);
 }
 
 void MainActor::saveData(Common::WriteStream *ws) {
@@ -981,15 +1022,17 @@ void MainActor::useInventoryItem(Item *item) {
 	if (GAME_IS_CRUSADER && (shapenum != 0x4d4 && shapenum != 0x52d &&
 							 shapenum != 0x530 && shapenum != 0x52f &&
 							 shapenum != 0x52e)) {
-		uint16 q = item->getQuality();
-		item->setQuality(q - 1);
-		item->callUsecodeEvent_combine();
-		q = item->getQuality();
-		if (q == 0) {
-			const ObjId id = item->getObjId();
-			item->destroy();
-			if (id == _activeInvItem)
-				nextInvItem();
+		if (!Ultima8Engine::get_instance()->isCheatInfiniteItems()) {
+			uint16 q = item->getQuality();
+			item->setQuality(q - 1);
+			item->callUsecodeEvent_combine();
+			q = item->getQuality();
+			if (q == 0) {
+				const ObjId id = item->getObjId();
+				item->destroy();
+				if (id == _activeInvItem)
+					nextInvItem();
+			}
 		}
 	}
 }
@@ -1004,9 +1047,11 @@ int MainActor::receiveShieldHit(int damage, uint16 damage_type) {
 	int energy = getMana();
 	Kernel *kernel = Kernel::get_instance();
 
+	bool infEnergy = Ultima8Engine::get_instance()->isCheatInfiniteAmmo();
 	if (shieldtype && firetype && firetype->getShieldCost() && (firetype->getShieldMask() & shieldtype)
-			&& firetype->getShieldCost() <= energy) {
-		setMana(energy - firetype->getShieldCost());
+			&& (infEnergy || firetype->getShieldCost() <= energy)) {
+		if (!infEnergy)
+			setMana(energy - firetype->getShieldCost());
 		damage = 0;
 		AudioProcess *audio = AudioProcess::get_instance();
 		audio->playSFX(0x48, 0x10, _objId, 1, true);

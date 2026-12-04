@@ -59,7 +59,7 @@ void SnapProcess::run() {
 			if (pt.x > 0 || pt.y > 0) {
 				_currentSnapEgg = 0;
 				CameraProcess *camera = CameraProcess::GetCameraProcess();
-				if (!camera || camera->getItemNum() != controlled->getObjId())
+				if (!camera || camera->getTrackedItem() != controlled->getObjId())
 					CameraProcess::SetCameraProcess(new CameraProcess(controlled->getObjId()));
 			}
 		}

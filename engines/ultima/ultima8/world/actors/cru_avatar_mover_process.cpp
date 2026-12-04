@@ -19,6 +19,8 @@
  *
  */
 
+#include "common/config-manager.h"
+#include "common/events.h"
 #include "ultima/ultima8/world/actors/cru_avatar_mover_process.h"
 
 #include "ultima/ultima8/world/actors/main_actor.h"
@@ -32,6 +34,12 @@
 #include "ultima/ultima8/gumps/game_map_gump.h"
 #include "ultima/ultima8/gumps/modal_gump.h"
 #include "ultima/ultima8/kernel/mouse.h"
+#include "ultima/ultima8/games/game_data.h"
+#include "ultima/ultima8/gfx/anim_dat.h"
+#include "ultima/ultima8/gfx/main_shape_archive.h"
+#include "ultima/ultima8/gfx/shape.h"
+#include "ultima/ultima8/gfx/shape_frame.h"
+#include "ultima/ultima8/world/actors/anim_action.h"
 #include "ultima/ultima8/world/camera_process.h"
 
 namespace Ultima {
@@ -43,7 +51,8 @@ static const int REBEL_BASE_MAP = 40;
 
 CruAvatarMoverProcess::CruAvatarMoverProcess() : AvatarMoverProcess(),
 _avatarAngle(-1), _SGA1Loaded(false), _nextFireTick(0), _lastNPCAlertTick(0),
-_pendingFire(false), _pendingFireExpireTick(0), _lastDesiredMoveDir(dir_current) {
+_pendingFire(false), _pendingFireExpireTick(0), _lastDesiredMoveDir(dir_current),
+_joyMoveX(0), _joyMoveY(0), _joyAimX(0), _joyAimY(0), _usingJoyAim(false) {
 }
 
 
@@ -95,7 +104,7 @@ void CruAvatarMoverProcess::run() {
 
 		const bool wantsFire = (hasMovementFlags(MOVE_ATTACKING) || _pendingFire) &&
 							   avatar->getMapNum() != REBEL_BASE_MAP;
-		const bool wantsAim = hasMovementFlags(MOVE_MODERN_AIM) &&
+		const bool wantsAim = (hasMovementFlags(MOVE_MODERN_AIM) || isJoyAimActive()) &&
 							  avatar->getMapNum() != REBEL_BASE_MAP;
 
 		if (avatar->getMapNum() != REBEL_BASE_MAP &&
@@ -130,7 +139,7 @@ void CruAvatarMoverProcess::run() {
 						   lastanim == Animation::combatRunSmallWeapon ||
 						   lastanim == Animation::advance || lastanim == Animation::retreat) {
 					int x, y;
-					getMovementFlagAxes(x, y);
+					getModernMoveAxes(x, y);
 					if (x == 0 && y == 0) {
 						// Crisp stop when movement keys are released
 						_lastDesiredMoveDir = dir_current;
@@ -148,7 +157,7 @@ void CruAvatarMoverProcess::run() {
 						   lastanim == Animation::readyWeapon ||
 						   lastanim == Animation::unreadyWeapon) {
 					int x, y;
-					getMovementFlagAxes(x, y);
+					getModernMoveAxes(x, y);
 					if (x != 0 || y != 0 || wantsAim || wantsFire)
 						shouldInterrupt = true;
 				}
@@ -230,10 +239,29 @@ void CruAvatarMoverProcess::clearMovementFlag(uint32 mask) {
 	AvatarMoverProcess::clearMovementFlag(mask);
 }
 
+void CruAvatarMoverProcess::resetMovementFlags() {
+	AvatarMoverProcess::resetMovementFlags();
+	_joyMoveX = 0;
+	_joyMoveY = 0;
+	_joyAimX = 0;
+	_joyAimY = 0;
+	_pendingFire = false;
+}
+
+bool CruAvatarMoverProcess::onActionDown(KeybindingAction action) {
+	bool handled = AvatarMoverProcess::onActionDown(action);
+	if (handled && action == ACTION_ATTACK && Ultima8Engine::get_instance()->isModernControls()) {
+		_pendingFire = true;
+		_pendingFireExpireTick = Kernel::get_instance()->getTickNum() + 18;
+	}
+	return handled;
+}
+
 void CruAvatarMoverProcess::onMouseDown(int button, int32 mx, int32 my) {
 	AvatarMoverProcess::onMouseDown(button, mx, my);
 
 	if (Ultima8Engine::get_instance()->isModernControls()) {
+		_usingJoyAim = false;
 		if (button == Mouse::BUTTON_LEFT) {
 			setMovementFlag(MOVE_ATTACKING);
 			_pendingFire = true;
@@ -256,6 +284,72 @@ void CruAvatarMoverProcess::onMouseUp(int button) {
 	}
 }
 
+void CruAvatarMoverProcess::onMouseMove() {
+	_usingJoyAim = false;
+}
+
+int32 CruAvatarMoverProcess::getJoyDeadzone() const {
+	// Respect ScummVM's global "joystick_deadzone" setting (default 3, range 0..10),
+	// with a minimum 25% circular deadzone (8000 / 32767) to eliminate stick drift & rebound.
+	int cfg = ConfMan.hasKey("joystick_deadzone") ? ConfMan.getInt("joystick_deadzone") : 3;
+	return CLIP<int32>(MAX<int32>(8000, cfg * 2500), 8000, 26000);
+}
+
+void CruAvatarMoverProcess::onJoyAxis(int axis, int16 position) {
+	switch (axis) {
+	case 100: // ANALOG_MOVE_UP (JOY_LEFT_STICK_Y-)
+		if (position == 0 && _joyMoveY > 0)
+			return;
+		_joyMoveY = -position;
+		break;
+	case 101: // ANALOG_MOVE_DOWN (JOY_LEFT_STICK_Y+)
+		if (position == 0 && _joyMoveY < 0)
+			return;
+		_joyMoveY = position;
+		break;
+	case 102: // ANALOG_MOVE_LEFT (JOY_LEFT_STICK_X-)
+		if (position == 0 && _joyMoveX > 0)
+			return;
+		_joyMoveX = -position;
+		break;
+	case 103: // ANALOG_MOVE_RIGHT (JOY_LEFT_STICK_X+)
+		if (position == 0 && _joyMoveX < 0)
+			return;
+		_joyMoveX = position;
+		break;
+	case Common::JOYSTICK_AXIS_RIGHT_STICK_X:
+		_joyAimX = position;
+		if (isJoyAimActive())
+			_usingJoyAim = true;
+		break;
+	case Common::JOYSTICK_AXIS_RIGHT_STICK_Y:
+		_joyAimY = position;
+		if (isJoyAimActive())
+			_usingJoyAim = true;
+		break;
+	default:
+		break;
+	}
+}
+
+bool CruAvatarMoverProcess::isJoyAimActive() const {
+	int64 dz = getJoyDeadzone();
+	int64 magSq = static_cast<int64>(_joyAimX) * _joyAimX + static_cast<int64>(_joyAimY) * _joyAimY;
+	return magSq >= dz * dz;
+}
+
+void CruAvatarMoverProcess::getModernMoveAxes(int &x, int &y) {
+	getMovementFlagAxes(x, y);
+	if (x == 0 && y == 0) {
+		int64 dz = getJoyDeadzone();
+		int64 magSq = static_cast<int64>(_joyMoveX) * _joyMoveX + static_cast<int64>(_joyMoveY) * _joyMoveY;
+		if (magSq >= dz * dz) {
+			x = _joyMoveX >> 8;
+			y = -(_joyMoveY >> 8);
+		}
+	}
+}
+
 bool CruAvatarMoverProcess::computeMouseAim(int32 &outCentideg, Direction &outDir) const {
 	Ultima8Engine *engine = Ultima8Engine::get_instance();
 	if (!engine)
@@ -265,21 +359,84 @@ bool CruAvatarMoverProcess::computeMouseAim(int32 &outCentideg, Direction &outDi
 	if (desktop && desktop->FindGump<ModalGump>())
 		return false;
 
+	// Right analog stick twin-stick aiming when gamepad is actively used
+	if (_usingJoyAim) {
+		if (!isJoyAimActive())
+			return false;
+		double dwx = 2.0 * _joyAimX + 4.0 * _joyAimY;
+		double dwy = 4.0 * _joyAimY - 2.0 * _joyAimX;
+		double deg = Math::rad2deg(atan2(dwx, -dwy));
+		if (deg < 0.0)
+			deg += 360.0;
+		outCentideg = static_cast<int32>(deg * 100.0 + 0.5) % 36000;
+		outDir = Direction_FromCentidegrees(outCentideg);
+		return true;
+	}
+
 	GameMapGump *gameMap = engine->getGameMapGump();
 	const Actor *avatar = getControlledActor();
 	if (!gameMap || !avatar)
 		return false;
 
-	// Project avatar world position to GameMapGump space directly (read-only).
+	// Compute direction-independent weapon pivot matching CrosshairProcess::run()
+	// (average of addFireAnimOffsets across all firing directions) so the ray
+	// from pivot -> cursor is collinear with muzzle -> red crosshair at any distance,
+	// without causing direction-flip oscillation when the cursor is close to the avatar.
+	Point3 pivot = avatar->getLocation();
+	MainShapeArchive *mainShapes = GameData::get_instance() ? GameData::get_instance()->getMainShapes() : nullptr;
+	bool gotFireOffset = false;
+	if (mainShapes) {
+		Animation::Sequence fireanim = (avatar->isKneeling() ? Animation::kneelAndFire : Animation::attack);
+		uint32 actionno = AnimDat::getActionNumberForSequence(fireanim, avatar);
+		const AnimAction *animaction = mainShapes->getAnim(avatar->getShape(), actionno);
+		if (animaction && animaction->getDirCount() > 0) {
+			int32 sumX = 0, sumY = 0, sumZ = 0;
+			int count = 0;
+			const int step = (animaction->getDirCount() >= 16) ? 1 : 2;
+			for (int d = 0; d < 16; d += step) {
+				Direction dir = static_cast<Direction>(d);
+				for (unsigned int f = 0; f < animaction->getSize(); ++f) {
+					const AnimFrame &frame = animaction->getFrame(dir, f);
+					if (frame.is_cruattack()) {
+						sumX += frame.cru_attackx();
+						sumY += frame.cru_attacky();
+						sumZ += frame.cru_attackz();
+						count++;
+						break;
+					}
+				}
+			}
+			if (count > 0) {
+				pivot.x += sumX / count;
+				pivot.y += sumY / count;
+				pivot.z += sumZ / count;
+				gotFireOffset = true;
+			}
+		}
+	}
+	if (!gotFireOffset) {
+		pivot = avatar->getCentre();
+		pivot.z = avatar->getZ() + (avatar->isKneeling() ? 24 : 44);
+	}
+
+	// Project weapon pivot to GameMapGump space directly (read-only).
 	// Do NOT call GameMapGump::GetLocationOfItem(), which mutates avatar->setupLerp()
 	// before ActorAnimProcess runs and causes camera/avatar frame desync & flickering!
-	Point3 i = avatar->getLocation();
 	Point3 c = CameraProcess::GetCameraLocation();
-	int32 avx = (i.x - i.y) / 4 - (c.x - c.y) / 4;
-	int32 avy = ((i.x + i.y) / 8 - i.z) - ((c.x + c.y) / 8 - c.z);
+	int32 avx = (pivot.x - pivot.y) / 4 - (c.x - c.y) / 4;
+	int32 avy = ((pivot.x + pivot.y) / 8 - pivot.z) - ((c.x + c.y) / 8 - c.z);
 
-	// Offset upward from feet to torso/weapon height
-	avy -= (avatar->isKneeling() ? 16 : 26);
+	// Align with the visible center of the red crosshair sprite (shape 0x4CC)
+	if (mainShapes) {
+		const Shape *chShape = mainShapes->getShape(0x4CC);
+		if (chShape && chShape->frameCount() > 0) {
+			const ShapeFrame *chFrame = chShape->getFrame(0);
+			if (chFrame) {
+				avx += -chFrame->_xoff + chFrame->_width / 2;
+				avy += -chFrame->_yoff + chFrame->_height / 2;
+			}
+		}
+	}
 
 	int32 mx = 0, my = 0;
 	Mouse::get_instance()->getMouseCoords(mx, my);
@@ -405,7 +562,7 @@ void CruAvatarMoverProcess::handleModernCombatMode() {
 		return;
 
 	int x, y;
-	getMovementFlagAxes(x, y);
+	getModernMoveAxes(x, y);
 
 	// Spacebar: directional combat roll or jump
 	if (hasMovementFlags(MOVE_MODERN_DODGE)) {
@@ -460,7 +617,7 @@ void CruAvatarMoverProcess::handleModernCombatMode() {
 	if (x != 0 || y != 0) {
 		Direction moveDir = Direction_Get(y, x, dirmode_8dirs);
 
-		if (hasMovementFlags(MOVE_MODERN_AIM) || wantsFire) {
+		if (hasMovementFlags(MOVE_MODERN_AIM) || isJoyAimActive() || wantsFire) {
 			// Aim-relative tactical strafing while holding right-click (aim) or left-click (fire)
 			int rel = (static_cast<int>(moveDir) - static_cast<int>(direction) + 16) % 16;
 			Animation::Sequence strafeAnim;
@@ -555,8 +712,8 @@ void CruAvatarMoverProcess::handleModernNormalMode() {
 	const bool stasis = Ultima8Engine::get_instance()->isAvatarInStasis();
 	const bool rebelBase = (avatar->getMapNum() == REBEL_BASE_MAP);
 
-	// Left-click (fire) or right-click (aim) immediately enters combat mode
-	if (!rebelBase && (hasMovementFlags(MOVE_ATTACKING | MOVE_MODERN_AIM) || _pendingFire)) {
+	// Left-click (fire), right-click (aim), or right stick immediately enters combat mode
+	if (!rebelBase && (hasMovementFlags(MOVE_ATTACKING | MOVE_MODERN_AIM) || isJoyAimActive() || _pendingFire)) {
 		avatar->setInCombat(0);
 		handleModernCombatMode();
 		return;
@@ -577,7 +734,7 @@ void CruAvatarMoverProcess::handleModernNormalMode() {
 		return;
 
 	int x, y;
-	getMovementFlagAxes(x, y);
+	getModernMoveAxes(x, y);
 
 	// Spacebar out of combat: short jump in movement direction (or facing direction)
 	if (hasMovementFlags(MOVE_MODERN_DODGE)) {
@@ -1057,8 +1214,11 @@ void CruAvatarMoverProcess::tryAttack() {
 		return;
 	}
 
+	bool infAmmo = Ultima8Engine::get_instance()->isCheatInfiniteAmmo();
 	int shotsleft;
-	if (wpninfo->_ammoShape) {
+	if (infAmmo) {
+		shotsleft = wpninfo->_ammoShape ? MAX<int>(1, wpn->getQuality()) : 1;
+	} else if (wpninfo->_ammoShape) {
 		shotsleft = wpn->getQuality();
 	} else if (wpninfo->_energyUse) {
 		shotsleft = avatar->getMana() / wpninfo->_energyUse;
@@ -1113,10 +1273,12 @@ void CruAvatarMoverProcess::tryAttack() {
 				_SGA1Loaded = false;
 
 			// Use a shot up
-			if (wpninfo->_ammoShape) {
-				wpn->setQuality(shotsleft - 1);
-			} else if (wpninfo->_energyUse) {
-				avatar->setMana(avatar->getMana() - wpninfo->_energyUse);
+			if (!infAmmo) {
+				if (wpninfo->_ammoShape) {
+					wpn->setQuality(shotsleft - 1);
+				} else if (wpninfo->_energyUse) {
+					avatar->setMana(avatar->getMana() - wpninfo->_energyUse);
+				}
 			}
 
 			// Check if we should alert nearby NPCs

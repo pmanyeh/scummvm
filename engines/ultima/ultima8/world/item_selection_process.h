@@ -54,6 +54,10 @@ public:
 	//! Use the selected item (if any)
 	void useSelectedItem();
 
+	//! Smart interact for modern controls: use selected item, or item under cursor
+	//! (if in range), or nearest interactable item.
+	bool smartUseItem();
+
 	bool loadData(Common::ReadStream *rs, uint32 version);
 	void saveData(Common::WriteStream *ws) override;
 

@@ -50,9 +50,13 @@ public:
 	}
 
 	void clearMovementFlag(uint32 mask) override;
+	void resetMovementFlags() override;
 
 	void onMouseDown(int button, int32 mx, int32 my) override;
 	void onMouseUp(int button) override;
+	void onMouseMove() override;
+	void onJoyAxis(int axis, int16 position) override;
+	bool onActionDown(KeybindingAction action) override;
 
 private:
 	/** Try readying or firing weapon. */
@@ -90,6 +94,15 @@ private:
 	bool _pendingFire;
 	uint32 _pendingFireExpireTick;
 	Direction _lastDesiredMoveDir;
+	int16 _joyMoveX;
+	int16 _joyMoveY;
+	int16 _joyAimX;
+	int16 _joyAimY;
+	bool _usingJoyAim;
+
+	int32 getJoyDeadzone() const;
+	bool isJoyAimActive() const;
+	void getModernMoveAxes(int &x, int &y);
 
 	void handleHangingMode() override;
 	void handleCombatMode() override;

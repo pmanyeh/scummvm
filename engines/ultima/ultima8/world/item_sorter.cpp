@@ -115,13 +115,23 @@ void ItemSorter::AddItem(const Point3 &pt, uint32 shapeNum, uint32 frame_num, ui
 	si->_frame = frame_num;
 	const ShapeFrame *frame = si->_shape ? si->_shape->getFrame(si->_frame) : nullptr;
 	if (!frame) {
-		// Keep the last shape we skipped so we don't spam the warnings too much
-		static uint32 last_invalid_shape = 0;
-		static uint32 last_invalid_frame = 0;
-		if (si->_shapeNum != last_invalid_shape || si->_frame != last_invalid_frame) {
+		// Remember recently warned (shape, frame) pairs so multiple invalid shapes
+		// on screen at once do not alternate and spam warnings every frame.
+		static uint64 warned[64];
+		static int warnedCount = 0;
+		uint64 key = (static_cast<uint64>(si->_shapeNum) << 32) | si->_frame;
+		bool seen = false;
+		for (int i = 0; i < warnedCount; ++i) {
+			if (warned[i] == key) {
+				seen = true;
+				break;
+			}
+		}
+		if (!seen) {
 			warning("Skipping invalid shape in sorter: %d,%d", si->_shapeNum, si->_frame);
-			last_invalid_frame = si->_frame;
-			last_invalid_shape = si->_shapeNum;
+			if (warnedCount < 64) {
+				warned[warnedCount++] = key;
+			}
 		}
 		return;
 	}

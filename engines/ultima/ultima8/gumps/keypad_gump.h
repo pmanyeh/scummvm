@@ -51,6 +51,8 @@ public:
 
 	INTRINSIC(I_showKeypad);
 
+	bool hasDigits() const { return _value != 0; }
+
 	bool loadData(Common::ReadStream *rs);
 	void saveData(Common::WriteStream *ws) override;
 
@@ -58,8 +60,10 @@ protected:
 	void updateDigitDisplay();
 
 	void onDigit(int digit);
+	void focusButton(int idx);
 
 	ObjId _buttons[12];
+	int _focusIdx;
 
 	int _value;
 	int _targetValue;

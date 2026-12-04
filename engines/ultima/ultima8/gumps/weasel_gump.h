@@ -88,6 +88,7 @@ private:
 	int purchasedCount(uint16 shape) const;
 
 	void updateItemDisplay();
+	void focusWeaselButton(int entry);
 	Gump *playMovie(const Common::String &filename);
 
 	/// Gump to hold all the UI items (not the movies)
@@ -115,6 +116,11 @@ private:
 
 	/// Whether we're browsing ammo or weapons
 	bool _ammoMode;
+
+	/// Runtime-only D-pad/keyboard focus state (not saved)
+	int _focusIdx;
+	int _lastUiMode;
+	bool _usedDpad;
 
 	/// Cost of current item
 	int32 _curItemCost;

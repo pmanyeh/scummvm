@@ -54,7 +54,9 @@ void AutoFirerProcess::run() {
 		if (wpn && wpn->getShape() == 0x38d && wpn->getShapeInfo()->_weaponInfo) {
 			const WeaponInfo *info = wpn->getShapeInfo()->_weaponInfo;
 			int shotsleft;
-			if (info->_ammoShape) {
+			if (a->getObjId() == kMainActorId && Ultima8Engine::get_instance()->isCheatInfiniteAmmo()) {
+				shotsleft = 1;
+			} else if (info->_ammoShape) {
 				shotsleft = wpn->getQuality();
 			} else if (info->_energyUse) {
 				shotsleft = a->getMana() / info->_energyUse;

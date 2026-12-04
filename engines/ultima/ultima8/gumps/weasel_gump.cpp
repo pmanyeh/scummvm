@@ -19,6 +19,7 @@
  *
  */
 
+#include "common/system.h"
 #include "ultima/ultima8/gumps/weasel_gump.h"
 #include "ultima/ultima8/gumps/weasel_dat.h"
 #include "ultima/ultima8/games/game_data.h"
@@ -155,8 +156,8 @@ bool WeaselGump::_playedIntroMovie = false;
 
 WeaselGump::WeaselGump(uint16 level)
 	: ModalGump(0, 0, 640, 480), _credits(0), _level(level),
-	  _state(kWeaselStart), _curItem(0), _ammoMode(false), _curItemCost(1),
-	  _curItemShape(0), _ui(nullptr), _movie(nullptr), _weaselDat(nullptr) {
+	  _state(kWeaselStart), _curItem(0), _ammoMode(false), _focusIdx(-1), _lastUiMode(-1), _usedDpad(false),
+	  _curItemCost(1), _curItemShape(0), _ui(nullptr), _movie(nullptr), _weaselDat(nullptr) {
 	Mouse *mouse = Mouse::get_instance();
 	mouse->pushMouseCursor(Mouse::MOUSE_HAND);
 }
@@ -333,19 +334,112 @@ void WeaselGump::PaintThis(RenderSurface *surf, int32 lerp_factor, bool scaled) 
 	Gump::PaintThis(surf, lerp_factor, scaled);
 }
 
+void WeaselGump::focusWeaselButton(int entry) {
+	if (!_ui)
+		return;
+	Gump *btn = nullptr;
+	switch (entry) {
+	case kBtnBuy:     btn = _ui->FindGump(&FindByIndex<kBtnBuy>); break;
+	case kBtnAmmo:    btn = _ui->FindGump(&FindByIndex<kBtnAmmo>); break;
+	case kBtnWeapons: btn = _ui->FindGump(&FindByIndex<kBtnWeapons>); break;
+	case kBtnExit:    btn = _ui->FindGump(&FindByIndex<kBtnExit>); break;
+	case kBtnYes:     btn = _ui->FindGump(&FindByIndex<kBtnYes>); break;
+	case kBtnNo:      btn = _ui->FindGump(&FindByIndex<kBtnNo>); break;
+	default: break;
+	}
+	if (!btn || btn->IsHidden())
+		return;
+	Common::Rect32 dims = btn->getDims();
+	int32 sx = dims.left + dims.width() / 2;
+	int32 sy = dims.top + dims.height() / 2;
+	btn->GumpToScreenSpace(sx, sy);
+	Mouse::get_instance()->setMouseCoords(sx, sy);
+	Ultima8Engine *engine = Ultima8Engine::get_instance();
+	if (engine)
+		g_system->warpMouse(engine->gameToHDX(sx), engine->gameToHDY(sy));
+}
+
 bool WeaselGump::OnKeyDown(int key, int mod) {
 	if (Gump::OnKeyDown(key, mod)) return true;
+	if (_movie)
+		return true;
 
-	// TODO: support more keyboard input
-	switch (key) {
+	Ultima8Engine *engine = Ultima8Engine::get_instance();
+	bool dpadNav = engine && engine->isUIDpadNav();
+
+	if (_state == kWeaselBrowsing) {
+		const int browseBtns[3] = { kBtnBuy, _ammoMode ? kBtnWeapons : kBtnAmmo, kBtnExit };
+		switch (key) {
 		case Common::KEYCODE_LEFT:
-			if (_state == kWeaselBrowsing)
-				prevItem();
+			prevItem();
 			break;
 		case Common::KEYCODE_RIGHT:
-			if (_state == kWeaselBrowsing)
-				nextItem();
+			nextItem();
 			break;
+		case Common::KEYCODE_UP:
+			if (dpadNav) {
+				_usedDpad = true;
+				_focusIdx = (_focusIdx < 0) ? 0 : (_focusIdx + 2) % 3;
+				focusWeaselButton(browseBtns[_focusIdx]);
+			}
+			break;
+		case Common::KEYCODE_DOWN:
+			if (dpadNav) {
+				_usedDpad = true;
+				_focusIdx = (_focusIdx < 0) ? 0 : (_focusIdx + 1) % 3;
+				focusWeaselButton(browseBtns[_focusIdx]);
+			}
+			break;
+		case Common::KEYCODE_RETURN:
+		case Common::KEYCODE_KP_ENTER:
+		case Common::KEYCODE_SPACE:
+			if (dpadNav) {
+				_usedDpad = true;
+				int slot = (_focusIdx >= 0 && _focusIdx < 3) ? _focusIdx : 0;
+				onButtonClick(browseBtns[slot]);
+			}
+			break;
+		case Common::KEYCODE_TAB:
+			if (dpadNav) {
+				_usedDpad = true;
+				onButtonClick(_ammoMode ? kBtnWeapons : kBtnAmmo);
+			}
+			break;
+		case Common::KEYCODE_ESCAPE:
+			if (dpadNav) {
+				_usedDpad = true;
+				checkClose();
+			}
+			break;
+		default:
+			break;
+		}
+	} else if (dpadNav && (_state == kWeaselConfirmPurchaseText || _state == kWeaselCheckBuyMoreText)) {
+		const int ynBtns[2] = { kBtnYes, kBtnNo };
+		switch (key) {
+		case Common::KEYCODE_LEFT:
+		case Common::KEYCODE_RIGHT:
+		case Common::KEYCODE_UP:
+		case Common::KEYCODE_DOWN:
+			_usedDpad = true;
+			_focusIdx = (_focusIdx < 0) ? 0 : (1 - (_focusIdx & 1));
+			focusWeaselButton(ynBtns[_focusIdx]);
+			break;
+		case Common::KEYCODE_RETURN:
+		case Common::KEYCODE_KP_ENTER:
+		case Common::KEYCODE_SPACE: {
+			_usedDpad = true;
+			int slot = (_focusIdx >= 0 && _focusIdx < 2) ? _focusIdx : 0;
+			onButtonClick(ynBtns[slot]);
+			break;
+		}
+		case Common::KEYCODE_ESCAPE:
+			_usedDpad = true;
+			onButtonClick(kBtnNo);
+			break;
+		default:
+			break;
+		}
 	}
 
 	return true;
@@ -433,9 +527,11 @@ void WeaselGump::nextItem() {
 }
 
 void WeaselGump::buyItem() {
-	if (_curItemCost < _credits) {
+	bool freeShop = Ultima8Engine::get_instance()->isCheatFreeShop();
+	if (freeShop || _curItemCost < _credits) {
 		_purchases.push_back(_curItemShape);
-		_credits -= _curItemCost;
+		if (!freeShop)
+			_credits -= _curItemCost;
 	} else {
 		AudioProcess::get_instance()->playSFX(WEASEL_CANT_BUY_SFXNO, 0x80, 0, 0);
 	}
@@ -467,6 +563,7 @@ void WeaselGump::completePurchase() {
 		Item *newitem = ItemFactory::createItem(purchase, 0, 0, 0, 0, mapno, 0, true);
 		av->addItemCru(newitem, false);
 	}
+	_purchases.clear();
 	_state = kWeaselCompletedPurchase;
 }
 
@@ -528,6 +625,18 @@ void WeaselGump::browsingMode(bool browsing) {
 	purchtxt->SetVisibility(browsing);
 	ownedtxt->SetVisibility(browsing);
 	icon->SetVisibility(browsing);
+
+	int uiMode = browsing ? 1 : 0;
+	if (uiMode != _lastUiMode) {
+		_lastUiMode = uiMode;
+		Ultima8Engine *engine = Ultima8Engine::get_instance();
+		if (_usedDpad && engine && engine->isUIDpadNav()) {
+			_focusIdx = 0;
+			focusWeaselButton(browsing ? kBtnBuy : kBtnYes);
+		} else {
+			_focusIdx = -1;
+		}
+	}
 }
 
 void WeaselGump::abortPurchase() {
@@ -585,7 +694,8 @@ void WeaselGump::updateItemDisplay() {
 	icon->InitGump(_ui, false);
 	icon->SetIndex(kIconItem);
 
-	Common::String coststr = Localization::uiText(Common::String::format("Cost:%d", _curItemCost), WEASEL_FONT);
+	bool freeShop = Ultima8Engine::get_instance()->isCheatFreeShop();
+	Common::String coststr = Localization::uiText(Common::String::format("Cost:%d", freeShop ? 0 : _curItemCost), WEASEL_FONT);
 	Common::String purchstr = Localization::uiText(Common::String::format("Purchased:%02d", purchasedCount(_curItemShape)), WEASEL_FONT);
 
 	MainActor *av = getMainActor();

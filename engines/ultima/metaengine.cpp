@@ -257,6 +257,90 @@ static const ADExtraGuiOptionsMap optionsList[] = {
 			0
 		}
 	},
+	{
+		GAMEOPTION_SMOOTH_CAMERA,
+		{
+			// See CameraProcess::GetLerped
+			_s("Smooth camera follow (\xE5\xB9\xB3\xE6\xBB\x91\xE9\x8F\xA1\xE9\xA0\xAD\xE8\xB7\x9F\xE9\x9A\xA8)"),
+			_s("Smoothly damps camera tracking when following Silencer to reduce step-frame judder."),
+			"smooth_camera",
+			true,
+			0,
+			0
+		}
+	},
+	{
+		GAMEOPTION_UI_DPAD_NAV,
+		{
+			// See KeypadGump and WeaselGump
+			_s("Gamepad/keyboard menu navigation (\xE4\xBB\x8B\xE9\x9D\xA2\xE6\x96\xB9\xE5\x90\x91\xE9\x8D\xB5\xE5\xB0\x8E\xE8\x88\xAA)"),
+			_s("Allow D-pad or arrow keys to snap cursor focus directly between buttons in keypads and Weasel's shop."),
+			"ui_dpad_nav",
+			true,
+			0,
+			0
+		}
+	},
+	{
+		GAMEOPTION_HUD_ITEM_NAME,
+		{
+			// See CruStatusGump
+			_s("Show HUD weapon & item names (\xE7\x8B\x80\xE6\x85\x8B\xE5\x88\x97\xE9\xA1\xAF\xE7\xA4\xBA\xE6\xAD\xA6\xE5\x99\xA8\xE8\x88\x87\xE7\x89\xA9\xE4\xBB\xB6\xE5\x90\x8D\xE7\xA8\xB1)"),
+			_s("Displays the names of the selected weapon and inventory item above the bottom status bar."),
+			"hud_item_name",
+			true,
+			0,
+			0
+		}
+	},
+	{
+		GAMEOPTION_CHEAT_INVINCIBLE,
+		{
+			// Runtime-only god mode (does not modify saved actor flags)
+			_s("Cheat: God mode (\xE5\xAF\x86\xE6\x8A\x80\xEF\xBC\x9A\xE7\x84\xA1\xE6\x95\xB5\xE6\xA8\xA1\xE5\xBC\x8F)"),
+			_s("Silencer takes no damage from enemy fire, traps, or explosions. Runtime-only and does not affect savegames."),
+			"cheat_invincible",
+			false,
+			0,
+			0
+		}
+	},
+	{
+		GAMEOPTION_CHEAT_INFINITE_AMMO,
+		{
+			// Runtime-only infinite ammo & energy
+			_s("Cheat: Infinite ammo & energy (\xE5\xAF\x86\xE6\x8A\x80\xEF\xBC\x9A\xE7\x84\xA1\xE9\x99\x90\xE5\xBD\x88\xE8\x97\xA5\xE8\x88\x87\xE8\x83\xBD\xE9\x87\x8F)"),
+			_s("Firing weapons does not consume ammo or energy, and shields absorb hits without draining energy."),
+			"cheat_infinite_ammo",
+			false,
+			0,
+			0
+		}
+	},
+	{
+		GAMEOPTION_CHEAT_FREE_SHOP,
+		{
+			// Runtime-only free shopping in Weasel's store (No Remorse)
+			_s("Cheat: Free shopping (\xE5\xAF\x86\xE6\x8A\x80\xEF\xBC\x9A\xE8\xBB\x8D\xE7\x81\xAB\xE5\x95\x86\xE5\x85\x8D\xE8\xB2\xBB\xE8\xB3\xBC\xE7\x89\xA9)"),
+			_s("Buy any weapons or ammo from Weasel without spending credits or checking credit balance."),
+			"cheat_free_shop",
+			false,
+			0,
+			0
+		}
+	},
+	{
+		GAMEOPTION_CHEAT_INFINITE_ITEMS,
+		{
+			// Runtime-only infinite consumable inventory items
+			_s("Cheat: Infinite inventory items (\xE5\xAF\x86\xE6\x8A\x80\xEF\xBC\x9A\xE9\x81\x93\xE5\x85\xB7\xE7\x84\xA1\xE9\x99\x90\xE4\xBD\xBF\xE7\x94\xA8)"),
+			_s("Using consumable items (medkits, energy cubes, bombs, etc.) does not decrease their quantity."),
+			"cheat_infinite_items",
+			false,
+			0,
+			0
+		}
+	},
 	AD_EXTRA_GUI_OPTIONS_TERMINATOR
 };
 
