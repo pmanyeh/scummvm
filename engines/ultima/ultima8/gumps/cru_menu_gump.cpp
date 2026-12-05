@@ -270,6 +270,11 @@ void CruMenuGump::PaintThis(RenderSurface *surf, int32 lerp_factor, bool scaled)
 	Gump::PaintThis(surf, lerp_factor, scaled);
 }
 
+void CruMenuGump::RenderSurfaceChanged() {
+	ModalGump::RenderSurfaceChanged();
+	setRelativePosition(CENTER);
+}
+
 bool CruMenuGump::OnKeyDown(int key, int mod) {
 	if (Gump::OnKeyDown(key, mod)) return true;
 

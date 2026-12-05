@@ -21,6 +21,7 @@
 
 #include "ultima/ultima8/gumps/cru_tactical_map_gump.h"
 
+#include "backends/keymapper/keymapper.h"
 #include "common/config-manager.h"
 #include "common/scummsys.h"
 #include "common/system.h"
@@ -298,6 +299,9 @@ CruTacticalMapGump::CruTacticalMapGump()
 }
 
 CruTacticalMapGump::~CruTacticalMapGump() {
+	if (g_system && g_system->getEventManager() && g_system->getEventManager()->getKeymapper()) {
+		g_system->getEventManager()->getKeymapper()->setEnabled(true);
+	}
 }
 
 CruTacticalMapGump *CruTacticalMapGump::getActive() {
@@ -375,10 +379,27 @@ void CruTacticalMapGump::InitGump(Gump *newparent, bool take_focus) {
 
 	centerOnPlayer();
 	rebuildUi();
+
+	// Disable ScummVM's Keymapper/VirtualMouse while the tactical map modal is open
+	// so raw gamepad left-stick, D-Pad, LB/RB, X/Y/B/L3/R3 flow directly into the map.
+	if (g_system && g_system->getEventManager() && g_system->getEventManager()->getKeymapper()) {
+		g_system->getEventManager()->getKeymapper()->setEnabled(false);
+	}
+}
+
+void CruTacticalMapGump::RenderSurfaceChanged() {
+	ModalGump::RenderSurfaceChanged();
+	setRelativePosition(CENTER);
+	rebuildUi();
 }
 
 void CruTacticalMapGump::Close(bool no_del) {
 	_dragging = false;
+	_panUp = _panDown = _panLeft = _panRight = false;
+	_stickX = _stickY = 0;
+	if (g_system && g_system->getEventManager() && g_system->getEventManager()->getKeymapper()) {
+		g_system->getEventManager()->getKeymapper()->setEnabled(true);
+	}
 	ModalGump::Close(no_del);
 }
 
@@ -491,8 +512,8 @@ void CruTacticalMapGump::rebuildUi() {
 
 	// Radar enemy/NPC toggle button
 	const Common::String radarTxt = _l10nActive
-		? (radarOn ? "[R] \xE9\x9B\xB7\xE9\x81\x94\xE8\xA8\x8A\xE8\x99\x9F\xEF\xBC\x9A\xE9\x96\x8B" : "[R] \xE9\x9B\xB7\xE9\x81\x94\xE8\xA8\x8A\xE8\x99\x9F\xEF\xBC\x9A\xE9\x97\x9C")
-		: (radarOn ? "[R] RADAR: ON" : "[R] RADAR: OFF");
+		? (radarOn ? "[R/R3] \xE9\x9B\xB7\xE9\x81\x94\xE8\xA8\x8A\xE8\x99\x9F\xEF\xBC\x9A\xE9\x96\x8B" : "[R/R3] \xE9\x9B\xB7\xE9\x81\x94\xE8\xA8\x8A\xE8\x99\x9F\xEF\xBC\x9A\xE9\x97\x9C")
+		: (radarOn ? "[R/R3] RADAR: ON" : "[R/R3] RADAR: OFF");
 	TacticalMapButton *radarBtn = new TacticalMapButton(
 		px, py, pw, btnH, radarTxt, _uiFont, fillNorm, fillHover, borderNorm, borderHover);
 	radarBtn->setActiveStyle(radarOn);
@@ -502,7 +523,7 @@ void CruTacticalMapGump::rebuildUi() {
 	py += btnH + gap;
 
 	// Center on player button
-	const Common::String centerTxt = _l10nActive ? "[C] \xE7\xBD\xAE\xE4\xB8\xAD\xE5\x9B\x9E\xE4\xB8\xBB\xE8\xA7\x92" : "[C] CENTER";
+	const Common::String centerTxt = _l10nActive ? "[C/L3] \xE7\xBD\xAE\xE4\xB8\xAD\xE5\x9B\x9E\xE4\xB8\xBB\xE8\xA7\x92" : "[C/L3] CENTER";
 	TacticalMapButton *centerBtn = new TacticalMapButton(
 		px, py, pw, btnH, centerTxt, _uiFont, fillNorm, fillHover, borderNorm, borderHover);
 	centerBtn->SetIndex(BTN_CENTER);
@@ -545,7 +566,7 @@ void CruTacticalMapGump::rebuildUi() {
 	py += MAX<int32>(_legendHeaderH + 6, 20);
 
 	const char *legendZh[] = {
-		"\xE4\xB8\xBB\xE8\xA7\x92\xEF\xBC\x88\xE6\xB2\x89\xE9\xBB\x98\xE8\x80\x85\xEF\xBC\x89",
+		"\xE4\xB8\xBB\xE8\xA7\x92\xEF\xBC\x88\xE9\x9D\x9C\xE9\xBB\x98\xE8\x80\x85\xEF\xBC\x89",
 		"\xE7\x89\x86\xE5\xA3\x81\xEF\xBC\x8F\xE6\x8E\xA9\xE9\xAB\x94",
 		"\xE5\x8D\xB1\xE9\x9A\xAA\xEF\xBC\x8F\xE9\x9B\xB7\xE5\xB0\x84",
 		"\xE7\xB5\x82\xE7\xAB\xAF\xEF\xBC\x8F\xE6\xA9\x9F\xE9\x97\x9C",
@@ -625,8 +646,8 @@ void CruTacticalMapGump::toggleRadarMode() {
 		TacticalMapButton *b = static_cast<TacticalMapButton *>(_btnRadar);
 		b->setActiveStyle(next);
 		b->setLabel(_l10nActive
-			? (next ? "[R] \xE9\x9B\xB7\xE9\x81\x94\xE8\xA8\x8A\xE8\x99\x9F\xEF\xBC\x9A\xE9\x96\x8B" : "[R] \xE9\x9B\xB7\xE9\x81\x94\xE8\xA8\x8A\xE8\x99\x9F\xEF\xBC\x9A\xE9\x97\x9C")
-			: (next ? "[R] RADAR: ON" : "[R] RADAR: OFF"));
+			? (next ? "[R/R3] \xE9\x9B\xB7\xE9\x81\x94\xE8\xA8\x8A\xE8\x99\x9F\xEF\xBC\x9A\xE9\x96\x8B" : "[R/R3] \xE9\x9B\xB7\xE9\x81\x94\xE8\xA8\x8A\xE8\x99\x9F\xEF\xBC\x9A\xE9\x97\x9C")
+			: (next ? "[R/R3] RADAR: ON" : "[R/R3] RADAR: OFF"));
 	}
 }
 
@@ -900,6 +921,7 @@ bool CruTacticalMapGump::onJoyButtonDown(uint8 button) {
 		toggleMinimapHud();
 		return true;
 	case Common::JOYSTICK_BUTTON_LEFT_STICK:
+	case Common::JOYSTICK_BUTTON_A:
 		centerOnPlayer();
 		return true;
 	case Common::JOYSTICK_BUTTON_RIGHT_STICK:
@@ -911,34 +933,37 @@ bool CruTacticalMapGump::onJoyButtonDown(uint8 button) {
 	case Common::JOYSTICK_BUTTON_LEFT_SHOULDER:
 		adjustZoom(0.8f);
 		return true;
-	case Common::JOYSTICK_BUTTON_DPAD_UP: {
-		int32 dwx = 0, dwy = 0;
-		CruTacticalMap::screenDeltaToWorld(0, -48, _scale, dwx, dwy);
-		_viewCenterX = CLIP<int32>(_viewCenterX + dwx, 0, 65535);
-		_viewCenterY = CLIP<int32>(_viewCenterY + dwy, 0, 65535);
+	case Common::JOYSTICK_BUTTON_DPAD_UP:
+		_panUp = true;
 		return true;
-	}
-	case Common::JOYSTICK_BUTTON_DPAD_DOWN: {
-		int32 dwx = 0, dwy = 0;
-		CruTacticalMap::screenDeltaToWorld(0, 48, _scale, dwx, dwy);
-		_viewCenterX = CLIP<int32>(_viewCenterX + dwx, 0, 65535);
-		_viewCenterY = CLIP<int32>(_viewCenterY + dwy, 0, 65535);
+	case Common::JOYSTICK_BUTTON_DPAD_DOWN:
+		_panDown = true;
 		return true;
-	}
-	case Common::JOYSTICK_BUTTON_DPAD_LEFT: {
-		int32 dwx = 0, dwy = 0;
-		CruTacticalMap::screenDeltaToWorld(-48, 0, _scale, dwx, dwy);
-		_viewCenterX = CLIP<int32>(_viewCenterX + dwx, 0, 65535);
-		_viewCenterY = CLIP<int32>(_viewCenterY + dwy, 0, 65535);
+	case Common::JOYSTICK_BUTTON_DPAD_LEFT:
+		_panLeft = true;
 		return true;
-	}
-	case Common::JOYSTICK_BUTTON_DPAD_RIGHT: {
-		int32 dwx = 0, dwy = 0;
-		CruTacticalMap::screenDeltaToWorld(48, 0, _scale, dwx, dwy);
-		_viewCenterX = CLIP<int32>(_viewCenterX + dwx, 0, 65535);
-		_viewCenterY = CLIP<int32>(_viewCenterY + dwy, 0, 65535);
+	case Common::JOYSTICK_BUTTON_DPAD_RIGHT:
+		_panRight = true;
 		return true;
+	default:
+		return false;
 	}
+}
+
+bool CruTacticalMapGump::onJoyButtonUp(uint8 button) {
+	switch (button) {
+	case Common::JOYSTICK_BUTTON_DPAD_UP:
+		_panUp = false;
+		return true;
+	case Common::JOYSTICK_BUTTON_DPAD_DOWN:
+		_panDown = false;
+		return true;
+	case Common::JOYSTICK_BUTTON_DPAD_LEFT:
+		_panLeft = false;
+		return true;
+	case Common::JOYSTICK_BUTTON_DPAD_RIGHT:
+		_panRight = false;
+		return true;
 	default:
 		return false;
 	}

@@ -135,10 +135,12 @@ private:
 	uint32 _priorFrameCounterTime;
 
 	bool _highRes;			 //!< Set to true to enable larger screen size
+	bool _widescreen;        //!< Crusader Hor+ widescreen mode (16:9 / 16:10 auto-aspect)
 	bool _modernControls;    //!< Crusader modern controls (WASD + mouse aim/fire)
 	bool _smoothCamera;      //!< Crusader smooth camera follow when camera_on_player is enabled
 	bool _uiDpadNav;         //!< D-pad / arrow-key cursor snap navigation in Keypad & Weasel UIs
 	bool _hudItemName;       //!< Show selected inventory item name above Crusader status bar
+	bool _passableCorpses;   //!< Allow walking over dead Crusader enemy corpses (default true)
 	bool _cheatInvincible;   //!< Crusader runtime-only god mode cheat
 	bool _cheatInfiniteAmmo; //!< Crusader runtime-only infinite ammo & energy cheat
 	bool _cheatFreeShop;     //!< Crusader runtime-only free Weasel shop cheat
@@ -150,6 +152,10 @@ private:
 	bool _mapOrDatalinkHeld;  //!< Gamepad Back hold tracking (tap = map, hold = DataLink)
 	bool _mapOrDatalinkTriggeredHold;
 	uint32 _mapOrDatalinkDownMs;
+	bool _pendingScreenChange; //!< Debounced EVENT_SCREEN_CHANGED rebuild for HD text & widescreen
+	uint32 _pendingScreenChangeMs;
+	int _lastOverlayW;
+	int _lastOverlayH;
 	bool _frameSkip;         //!< Set to true to enable frame skipping (default false)
 	bool _frameLimit;        //!< Set to true to enable frame limiting (default true)
 	bool _interpolate;       //!< Set to true to enable interpolation (default true)
@@ -174,6 +180,12 @@ private:
 	 * Shows the Pentagram splash screen
 	 */
 	void showSplashScreen();
+
+	//! Compute desired Crusader screen resolution (respecting widescreen/usehighres/manual width+height)
+	void computeCrusaderResolution(int &width, int &height, bool probeWindow);
+
+	//! Rebuild HD text layer (and Crusader widescreen aspect if needed) after window resize / fullscreen
+	void refreshVideoModeForScreenChange();
 
 	//! write savegame info (time, ..., game-specifics)
 	void writeSaveInfo(Common::WriteStream *ws);
@@ -222,7 +234,7 @@ public:
 	bool setupGame();
 	Common::Error startupGame();
 
-	Common::Error changeVideoMode(int width, int height);
+	Common::Error changeVideoMode(int width, int height, bool rebuildFonts = false);
 	//! Size of the high-res text layer for a game resolution, false if off
 	bool getHDTextSize(int width, int height, int &hdWidth, int &hdHeight) const;
 
@@ -462,6 +474,9 @@ public:
 	bool isHudItemName() const {
 		return _hudItemName;
 	}
+	bool isPassableCorpses() const {
+		return _passableCorpses;
+	}
 	bool isCheatInvincible() const {
 		return _cheatInvincible;
 	}
@@ -494,6 +509,9 @@ public:
 	}
 	void setHudMinimapVisible(bool visible) {
 		_hudMinimapVisible = visible;
+	}
+	bool isWidescreen() const {
+		return _widescreen;
 	}
 };
 

@@ -46,7 +46,7 @@ Mouse *Mouse::_instance = nullptr;
 
 Mouse::Mouse() : _lastMouseFrame(-1), _flashingCursorTime(0), _mouseOverGump(0),
 				 _dragging(DRAG_NOT), _dragging_objId(0), _draggingItem_startGump(0),
-				 _draggingItem_lastGump(0) {
+				 _draggingItem_lastGump(0), _hiddenForGamepad(false) {
 	_instance = this;
 
 	_cursors.push(MOUSE_NONE);
@@ -583,6 +583,14 @@ Gump *Mouse::getMouseOverGump() const {
 }
 
 void Mouse::update() {
+	if (_hiddenForGamepad) {
+		if (_lastMouseFrame != -2) {
+			_lastMouseFrame = -2;
+			CursorMan.showMouse(false);
+		}
+		return;
+	}
+
 	GameData *gamedata = GameData::get_instance();
 	if (!gamedata)
 		return;

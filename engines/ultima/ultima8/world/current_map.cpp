@@ -39,6 +39,31 @@
 #include "ultima/ultima8/misc/box.h"
 #include "ultima/ultima8/misc/direction_util.h"
 #include "ultima/ultima8/world/get_object.h"
+#include "ultima/ultima8/ultima8.h"
+
+namespace Ultima {
+namespace Ultima8 {
+
+static bool isPassableCrusaderCorpse(const Item *item) {
+	if (!GAME_IS_CRUSADER || !item)
+		return false;
+	const Ultima8Engine *engine = Ultima8Engine::get_instance();
+	if (!engine || !engine->isPassableCorpses())
+		return false;
+	const Actor *actor = dynamic_cast<const Actor *>(item);
+	if (!actor || !actor->isDead() || actor->getObjId() == kMainActorId)
+		return false;
+	// Keep No Regret frozen statues solid until shattered by a second shot.
+	if (GAME_IS_REGRET && actor->getShape() == 0x5d6)
+		return false;
+	// Keep the flaming running-around death animation solid until collapsed.
+	if (actor->getShape() == 0x576 && actor->isBusy())
+		return false;
+	return true;
+}
+
+} // End of namespace Ultima8
+} // End of namespace Ultima
 
 // Uncomment to check that a single object doesn't appear in multiple chunks
 // during updates
@@ -718,6 +743,8 @@ PositionInfo CurrentMap::getPositionInfo(const Box &target, const Box &start, ui
 					continue;
 				if (item->hasExtFlags(Item::EXT_SPRITE))
 					continue;
+				if (isPassableCrusaderCorpse(item))
+					continue;
 
 				const ShapeInfo *si = item->getShapeInfo();
 				if (!(si->_flags & flagmask))
@@ -828,6 +855,8 @@ bool CurrentMap::scanForValidPosition(int32 x, int32 y, int32 z, const Item *ite
 				if (citem->getObjId() == item->getObjId())
 					continue;
 				if (citem->hasExtFlags(Item::EXT_SPRITE))
+					continue;
+				if (isPassableCrusaderCorpse(citem))
 					continue;
 
 				const ShapeInfo *si = citem->getShapeInfo();
@@ -1016,6 +1045,8 @@ bool CurrentMap::sweepTest(const Point3 &start, const Point3 &end,
 				uint32 othershapeflags = other_item->getShapeInfo()->_flags;
 				bool blocking = (othershapeflags & shapeflags &
 				                 blockflagmask) != 0;
+				if (blocking && isPassableCrusaderCorpse(other_item))
+					blocking = false;
 
 				// This WILL hit everything and return them unless
 				// blocking_only is set

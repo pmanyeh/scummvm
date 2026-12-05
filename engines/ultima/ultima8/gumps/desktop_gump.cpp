@@ -23,6 +23,9 @@
 #include "ultima/ultima8/gfx/render_surface.h"
 #include "ultima/ultima8/gfx/texture.h"
 #include "ultima/ultima8/kernel/mouse.h"
+#include "ultima/ultima8/gumps/cru_credits_gump.h"
+#include "ultima/ultima8/gumps/cru_demo_gump.h"
+#include "ultima/ultima8/gumps/movie_gump.h"
 #include "ultima/ultima8/gumps/target_gump.h"
 
 namespace Ultima {
@@ -53,9 +56,18 @@ void DesktopGump::PaintChildren(RenderSurface *surf, int32 lerp_factor, bool sca
 		if (!g->IsClosing()) {
 			// If background blanking on modal is enabled...
 			// Background is partially transparent
-			if (_fadedModal && dynamic_cast<ModalGump *>(g) &&
-			        !dynamic_cast<TargetGump *>(g) && !g->IsHidden())
-				surf->fillBlended(TEX32_PACK_RGBA(0, 0, 0, 0x80), _dims);
+			if (!g->IsHidden()) {
+				MovieGump *mg = dynamic_cast<MovieGump *>(g);
+				if ((mg && mg->isFullScreenMovie()) ||
+				    dynamic_cast<CruCreditsGump *>(g) ||
+				    dynamic_cast<CruDemoGump *>(g)) {
+					// Solid black pillarbox/letterbox behind fullscreen 640x480 cutscenes & credits
+					surf->fill32(TEX32_PACK_RGB(0, 0, 0), _dims);
+				} else if (_fadedModal && dynamic_cast<ModalGump *>(g) &&
+				           !dynamic_cast<TargetGump *>(g)) {
+					surf->fillBlended(TEX32_PACK_RGBA(0, 0, 0, 0x80), _dims);
+				}
+			}
 
 			g->Paint(surf, lerp_factor, scaled);
 		}

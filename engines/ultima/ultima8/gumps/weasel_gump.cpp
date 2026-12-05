@@ -356,6 +356,7 @@ void WeaselGump::Close(bool no_del) {
 
 void WeaselGump::InitGump(Gump *newparent, bool take_focus) {
 	ModalGump::InitGump(newparent, take_focus);
+	setRelativePosition(CENTER);
 
 	GumpShapeArchive *shapeArchive = GameData::get_instance()->getGumps();
 

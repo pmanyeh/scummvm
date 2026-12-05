@@ -51,10 +51,13 @@ public:
 	// Paint this Gump
 	void PaintThis(RenderSurface *, int32 lerp_factor, bool scaled) override;
 
+	void RenderSurfaceChanged() override;
+
 	bool loadData(Common::ReadStream *rs, uint32 version);
 	void saveData(Common::WriteStream *ws) override;
 
 	void createStatusItems();
+	void repositionForScreen();
 
 	static CruStatusGump *get_instance() {
 		return _instance;
@@ -64,6 +67,8 @@ public:
 	INTRINSIC(I_showStatusGump);
 
 private:
+	int32 _lastParentW;
+	int32 _lastParentH;
 	static CruStatusGump *_instance;
 };
 

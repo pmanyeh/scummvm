@@ -130,6 +130,8 @@ private:
 	static inline void setFogWorld(byte *fog, int32 wx, int32 wy);
 	static inline bool testFogWorld(const byte *fog, int32 wx, int32 wy);
 	bool isWallExplored(const byte *fog, int32 x0, int32 y0, int32 x1, int32 y1) const;
+	static void addFloorQuadClipped(Common::Array<QuadItem> &dst, const byte *fog, bool showFullMap,
+	                                int32 x0, int32 y0, int32 x1, int32 y1);
 
 	static Common::String getSidecarFilename(const Common::String &targetName, int slot);
 

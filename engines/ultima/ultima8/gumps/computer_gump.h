@@ -47,6 +47,7 @@ public:
 
 	// Init the gump, call after construction
 	void InitGump(Gump *newparent, bool take_focus = true) override;
+	void RenderSurfaceChanged() override;
 
 	void run() override;
 
@@ -67,6 +68,7 @@ private:
 	bool nextChar();
 
 	RenderedText *_renderedLines[14];
+	Common::String _renderedStrings[14];
 
 	Common::Array<Common::String> _textLines;
 

@@ -47,6 +47,7 @@ public:
 	~MapGlob();
 
 	void read(Common::SeekableReadStream *rs);
+	const Common::Array<GlobItem> &getContents() const { return _contents; }
 
 private:
 	Common::Array<GlobItem> _contents;

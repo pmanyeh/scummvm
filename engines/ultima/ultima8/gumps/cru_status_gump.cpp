@@ -37,6 +37,7 @@
 #include "ultima/ultima8/gumps/widgets/text_widget.h"
 #include "ultima/ultima8/misc/localization.h"
 #include "ultima/ultima8/ultima8.h"
+#include "ultima/ultima8/world/actors/avatar_mover_process.h"
 #include "ultima/ultima8/world/actors/main_actor.h"
 #include "ultima/ultima8/world/get_object.h"
 
@@ -65,6 +66,11 @@ public:
 
 	bool PointOnGump(int /*mx*/, int /*my*/) override {
 		return false; // never block world mouse clicks
+	}
+
+	void RenderSurfaceChanged() override {
+		Gump::RenderSurfaceChanged();
+		clearLabel();
 	}
 
 	void clearLabel() {
@@ -168,14 +174,98 @@ private:
 	int _bgX, _bgY, _bgW, _bgH;
 };
 
+class CruHudRunBadge : public Gump {
+public:
+	CruHudRunBadge(int width, int height, int centerX)
+		: Gump(0, 0, width, height, 0, FLAG_DONT_SAVE),
+		  _centerX(centerX), _label(nullptr), _lastL10nActive(false),
+		  _bgX(0), _bgY(0), _bgW(0), _bgH(0) {
+	}
+
+	bool PointOnGump(int /*mx*/, int /*my*/) override {
+		return false; // never block world mouse clicks
+	}
+
+	void RenderSurfaceChanged() override {
+		Gump::RenderSurfaceChanged();
+		clearLabel();
+	}
+
+	void clearLabel() {
+		if (_label) {
+			RemoveChild(_label);
+			_label->Close();
+			_label = nullptr;
+		}
+		_bgW = 0;
+		_bgH = 0;
+	}
+
+	void PaintThis(RenderSurface *surf, int32 /*lerp_factor*/, bool /*scaled*/) override {
+		Ultima8Engine *engine = Ultima8Engine::get_instance();
+		AvatarMoverProcess *mover = engine ? engine->getAvatarMoverProcess() : nullptr;
+		if (!mover || !mover->isRunLocked()) {
+			clearLabel();
+			return;
+		}
+
+		Localization *l10n = Localization::get_instance();
+		bool l10nActive = (l10n && l10n->isActive());
+
+		if (!_label || l10nActive != _lastL10nActive) {
+			clearLabel();
+			_lastL10nActive = l10nActive;
+			Common::String displayText = l10nActive
+				? "\xE8\xB7\x91\xE6\xAD\xA5\xE9\x8E\x96\xE5\xAE\x9A"
+				: "RUN LOCK";
+
+			Font *font = FontManager::get_instance()->getGameFont(LABEL_FONT, true, true);
+			int32 gameW = 0, gameH = 12;
+			if (font) {
+				int32 tw = 0, th = 0;
+				unsigned int rem = 0;
+				font->getTextSize(displayText, tw, th, rem);
+				gameW = font->isHighRes() ? engine->hdToGameX(tw) : tw;
+				gameH = font->isHighRes() ? engine->hdToGameY(th) : th;
+			}
+
+			const int padX = 5;
+			const int padY = 2;
+			_bgW = MIN<int>(gameW + padX * 2, _dims.width());
+			_bgH = MIN<int>(gameH + padY * 2, _dims.height() - 1);
+			_bgX = CLIP<int>(_centerX - _bgW / 2, 0, MAX<int>(0, _dims.width() - _bgW));
+			_bgY = MAX<int>(0, _dims.height() - _bgH - 2);
+
+			int textX = _bgX + padX;
+			int textY = _bgY + MAX<int>(0, (_bgH - gameH) / 2);
+			_label = new TextWidget(textX, textY, displayText, true, LABEL_FONT);
+			_label->InitGump(this, false);
+		}
+
+		if (_bgW > 0 && _bgH > 0) {
+			uint32 bgCol = TEX32_PACK_RGB(0x0B, 0x22, 0x28);
+			uint32 borderCol = TEX32_PACK_RGB(0x28, 0x98, 0xA8);
+			surf->fill32(borderCol, _bgX, _bgY, _bgW, _bgH);
+			if (_bgW > 2 && _bgH > 2)
+				surf->fill32(bgCol, _bgX + 1, _bgY + 1, _bgW - 2, _bgH - 2);
+		}
+	}
+
+private:
+	int _centerX;
+	TextWidget *_label;
+	bool _lastL10nActive;
+	int _bgX, _bgY, _bgW, _bgH;
+};
+
 } // End of anonymous namespace
 
 CruStatusGump *CruStatusGump::_instance = nullptr;
 
-CruStatusGump::CruStatusGump() : Gump() { }
+CruStatusGump::CruStatusGump() : Gump(), _lastParentW(0), _lastParentH(0) { }
 
 // Start with an approximate width/height which we will adjust later..
-CruStatusGump::CruStatusGump(bool unused) : Gump(PX_FROM_LEFT, PX_FROM_BOTTOM, 500, 100, 0, 0, LAYER_ABOVE_NORMAL) {
+CruStatusGump::CruStatusGump(bool unused) : Gump(PX_FROM_LEFT, PX_FROM_BOTTOM, 500, 100, 0, 0, LAYER_ABOVE_NORMAL), _lastParentW(0), _lastParentH(0) {
 	assert(!_instance);
 	_instance = this;
 }
@@ -234,15 +324,42 @@ void CruStatusGump::createStatusItems() {
 	Gump *invNameBadge = new CruHudNameBadge(totalW, LABEL_AREA_H, invCenterX, false);
 	invNameBadge->InitGump(this, false);
 
+	int energyCenterX = xoff + (w + PX_GAP) * 4 + w / 2;
+	Gump *runBadge = new CruHudRunBadge(totalW, LABEL_AREA_H, energyCenterX);
+	runBadge->InitGump(this, false);
+
 	_dims.setWidth(totalW);
 	_dims.setHeight(h + LABEL_AREA_H);
-	setRelativePosition(BOTTOM_LEFT, PX_FROM_LEFT, -PX_FROM_BOTTOM);
+	repositionForScreen();
+}
+
+void CruStatusGump::repositionForScreen() {
+	if (!_parent)
+		return;
+	Common::Rect32 pdims = _parent->getDims();
+	_lastParentW = pdims.width();
+	_lastParentH = pdims.height();
+	if (pdims.width() > Ultima8Engine::CRUSADER_DEFAULT_SCREEN_WIDTH) {
+		setRelativePosition(BOTTOM_CENTER, 0, -PX_FROM_BOTTOM);
+	} else {
+		setRelativePosition(BOTTOM_LEFT, PX_FROM_LEFT, -PX_FROM_BOTTOM);
+	}
+}
+
+void CruStatusGump::RenderSurfaceChanged() {
+	Gump::RenderSurfaceChanged();
+	repositionForScreen();
 }
 
 void CruStatusGump::PaintThis(RenderSurface *surf, int32 lerp_factor, bool scaled) {
 	if (_children.empty()) {
 		// children deliberately aren't saved, recreate them if needed.
 		createStatusItems();
+	}
+	if (_parent) {
+		Common::Rect32 pdims = _parent->getDims();
+		if (pdims.width() != _lastParentW || pdims.height() != _lastParentH)
+			repositionForScreen();
 	}
 	Gump::PaintThis(surf, lerp_factor, scaled);
 

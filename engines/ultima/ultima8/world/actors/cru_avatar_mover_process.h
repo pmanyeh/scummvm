@@ -57,6 +57,11 @@ public:
 	void onMouseMove() override;
 	void onJoyAxis(int axis, int16 position) override;
 	bool onActionDown(KeybindingAction action) override;
+	bool onActionUp(KeybindingAction action) override;
+
+	bool isRunLocked() const override {
+		return _runLocked;
+	}
 
 private:
 	/** Try readying or firing weapon. */
@@ -99,7 +104,11 @@ private:
 	int16 _joyAimX;
 	int16 _joyAimY;
 	bool _usingJoyAim;
+	bool _runLocked;
 
+	bool isRunActive() const {
+		return hasMovementFlags(MOVE_RUN) || _runLocked;
+	}
 	int32 getJoyDeadzone() const;
 	bool isJoyAimActive() const;
 	void getModernMoveAxes(int &x, int &y);

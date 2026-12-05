@@ -52,8 +52,12 @@ public:
 
 	void PaintThis(RenderSurface *, int32 lerp_factor, bool scaled) override;
 	void PaintComposited(RenderSurface *surf, int32 lerp_factor, int32 sx, int32 sy) override;
+	void RenderSurfaceChanged() override;
 	bool hasHighResText() const override {
 		return true;
+	}
+	bool isFullScreenMovie() const {
+		return !_shape && _dims.width() >= 640 && _dims.height() >= 480;
 	}
 
 	bool OnKeyDown(int key, int mod) override;

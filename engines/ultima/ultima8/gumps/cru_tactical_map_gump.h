@@ -74,6 +74,7 @@ public:
 	static CruTacticalMapGump *getActive();
 
 	void InitGump(Gump *newparent, bool take_focus = true) override;
+	void RenderSurfaceChanged() override;
 	void Close(bool no_del = false) override;
 	void run() override;
 	void PaintThis(RenderSurface *surf, int32 lerp_factor, bool scaled) override;
@@ -87,6 +88,7 @@ public:
 	//! Forwarded from Ultima8Engine while this modal is active
 	void onMouseWheel(int dir);
 	bool onJoyButtonDown(uint8 button);
+	bool onJoyButtonUp(uint8 button);
 	bool onJoyAxis(uint8 axis, int16 position);
 
 	void ChildNotify(Gump *child, uint32 message) override;

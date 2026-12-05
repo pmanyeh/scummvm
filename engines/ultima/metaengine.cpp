@@ -377,6 +377,18 @@ static const ADExtraGuiOptionsMap optionsList[] = {
 			0
 		}
 	},
+	{
+		GAMEOPTION_WIDESCREEN,
+		{
+			// Hor+ widescreen viewport (16:9 / 16:10 auto-aspect, 1:1 square pixels, no stretching)
+			_s("Widescreen mode 16:9 / 16:10 (\xE5\xAF\xAC\xE8\x9E\xA2\xE5\xB9\x95\xE6\xA8\xA1\xE5\xBC\x8F 16:9 / 16:10)"),
+			_s("Expands the horizontal field of view to match widescreen displays (16:9 or 16:10) with 1:1 square pixels and no stretching."),
+			"widescreen",
+			true,
+			0,
+			0
+		}
+	},
 	AD_EXTRA_GUI_OPTIONS_TERMINATOR
 };
 

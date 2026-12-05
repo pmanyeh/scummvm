@@ -221,24 +221,50 @@ void MovieGump::PaintComposited(RenderSurface *surf, int32 lerp_factor, int32 sx
 	_player->paintComposited(surf, ScaleCoord(x, sx), ScaleCoord(y, sy), sx, sy);
 }
 
+void MovieGump::RenderSurfaceChanged() {
+	ModalGump::RenderSurfaceChanged();
+	setRelativePosition(CENTER);
+	if (_subtitleWidget) {
+		TextWidget *subtitle = dynamic_cast<TextWidget *>(getGump(_subtitleWidget));
+		if (subtitle)
+			subtitle->setRelativePosition(BOTTOM_CENTER, 0, -10);
+	}
+}
+
 void MovieGump::PaintThis(RenderSurface *surf, int32 lerp_factor, bool scaled) {
 	Gump::PaintThis(surf, lerp_factor, scaled);
 	_player->paint(surf, lerp_factor);
 
-	// If displaying subtitles, put a black box behind them.  The box should be ~600px across.
+	// If displaying subtitles, put a black box behind them aligned with the
+	// actual rendered text bounds. TextWidget's _dims.top is -baseline, which
+	// GumpToParent() cancels out when painting, so the visible text occupies
+	// [x, y] .. [x + textdims.width(), y + textdims.height()] in MovieGump space.
 	if (_subtitleWidget) {
 		TextWidget *subtitle = dynamic_cast<TextWidget *>(getGump(_subtitleWidget));
 		if (subtitle) {
 			int32 x, y;
-			
 			subtitle->getLocation(x, y);
 			Common::Rect32 textdims = subtitle->getDims();
-			Common::Rect32 screendims = surf->getSurfaceDims();
-			surf->fill32(TEX32_PACK_RGB(0, 0, 0),
-						 screendims.width() / 2 - 300 - screendims.left,
-						 y + textdims.top - 3,
-						 600,
-						 textdims.height() + 6);
+			const int32 padX = 12;
+			const int32 padY = 4;
+			int32 bx = x - padX;
+			int32 bw = textdims.width() + padX * 2;
+			if (bx < 0) {
+				bw += bx;
+				bx = 0;
+			}
+			if (bx + bw > _dims.width())
+				bw = _dims.width() - bx;
+			int32 by = y - padY;
+			int32 bh = textdims.height() + padY * 2;
+			if (by < 0) {
+				bh += by;
+				by = 0;
+			}
+			if (by + bh > _dims.height())
+				bh = _dims.height() - by;
+			if (bw > 0 && bh > 0)
+				surf->fill32(TEX32_PACK_RGB(0, 0, 0), bx, by, bw, bh);
 		}
 	}
 

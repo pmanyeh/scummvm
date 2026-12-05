@@ -52,7 +52,7 @@ static const int REBEL_BASE_MAP = 40;
 CruAvatarMoverProcess::CruAvatarMoverProcess() : AvatarMoverProcess(),
 _avatarAngle(-1), _SGA1Loaded(false), _nextFireTick(0), _lastNPCAlertTick(0),
 _pendingFire(false), _pendingFireExpireTick(0), _lastDesiredMoveDir(dir_current),
-_joyMoveX(0), _joyMoveY(0), _joyAimX(0), _joyAimY(0), _usingJoyAim(false) {
+_joyMoveX(0), _joyMoveY(0), _joyAimX(0), _joyAimY(0), _usingJoyAim(false), _runLocked(false) {
 }
 
 
@@ -149,7 +149,10 @@ void CruAvatarMoverProcess::run() {
 						if (desiredDir != _lastDesiredMoveDir) {
 							_lastDesiredMoveDir = desiredDir;
 							shouldInterrupt = true;
-						} else if (lastanim == Animation::walk && hasMovementFlags(MOVE_RUN)) {
+						} else if (lastanim == Animation::walk && isRunActive()) {
+							shouldInterrupt = true;
+						} else if ((lastanim == Animation::run || lastanim == Animation::startRun ||
+								    lastanim == Animation::combatRunSmallWeapon) && !isRunActive()) {
 							shouldInterrupt = true;
 						}
 					}
@@ -182,7 +185,7 @@ void CruAvatarMoverProcess::run() {
 		if (!hasMovementFlags(MOVE_FORWARD | MOVE_JUMP | MOVE_STEP)) {
 			// See comment on _avatarAngle in header about these constants
 			if (hasMovementFlags(MOVE_TURN_LEFT)) {
-				if (hasMovementFlags(MOVE_RUN))
+				if (isRunActive())
 					_avatarAngle -= 375;
 				else
 					_avatarAngle -= 150;
@@ -191,7 +194,7 @@ void CruAvatarMoverProcess::run() {
 					_avatarAngle += 36000;
 			}
 			if (hasMovementFlags(MOVE_TURN_RIGHT)) {
-				if (hasMovementFlags(MOVE_RUN))
+				if (isRunActive())
 					_avatarAngle += 375;
 				else
 					_avatarAngle += 150;
@@ -212,7 +215,7 @@ void CruAvatarMoverProcess::run() {
 			kernel->killProcesses(avatar->getObjId(), ActorAnimProcess::ACTOR_ANIM_PROC_TYPE, true);
 
 			Direction curdir = avatar->getDir();
-			Animation::Sequence anim = hasMovementFlags(MOVE_RUN) ? Animation::run : Animation::walk;
+			Animation::Sequence anim = isRunActive() ? Animation::run : Animation::walk;
 			DirectionMode dirmode = avatar->animDirMode(anim);
 			Direction dir = getTurnDirForTurnFlags(curdir, dirmode);
 			clearMovementFlag(MOVE_TURN_LEFT | MOVE_TURN_RIGHT |
@@ -249,12 +252,23 @@ void CruAvatarMoverProcess::resetMovementFlags() {
 }
 
 bool CruAvatarMoverProcess::onActionDown(KeybindingAction action) {
+	if (action == ACTION_TOGGLE_RUN) {
+		_runLocked = !_runLocked;
+		return true;
+	}
 	bool handled = AvatarMoverProcess::onActionDown(action);
 	if (handled && action == ACTION_ATTACK && Ultima8Engine::get_instance()->isModernControls()) {
 		_pendingFire = true;
 		_pendingFireExpireTick = Kernel::get_instance()->getTickNum() + 18;
 	}
 	return handled;
+}
+
+bool CruAvatarMoverProcess::onActionUp(KeybindingAction action) {
+	if (action == ACTION_TOGGLE_RUN) {
+		return true;
+	}
+	return AvatarMoverProcess::onActionUp(action);
 }
 
 void CruAvatarMoverProcess::onMouseDown(int button, int32 mx, int32 my) {
@@ -633,7 +647,7 @@ void CruAvatarMoverProcess::handleModernCombatMode() {
 					strafeAnim = Animation::slideLeft;
 			} else {
 				if (rel <= 2 || rel >= 14) {
-					if (hasMovementFlags(MOVE_RUN) && avatar->hasAnim(Animation::combatRunSmallWeapon))
+					if (isRunActive() && avatar->hasAnim(Animation::combatRunSmallWeapon))
 						strafeAnim = Animation::combatRunSmallWeapon;
 					else
 						strafeAnim = Animation::advance;
@@ -681,7 +695,7 @@ void CruAvatarMoverProcess::handleModernCombatMode() {
 			avatar->clearInCombat();
 
 		Animation::Sequence nextanim = Animation::walk;
-		if (hasMovementFlags(MOVE_RUN)) {
+		if (isRunActive()) {
 			if (_isAnimRunningJumping(lastanim) || _isAnimStartRunning(lastanim) || lastanim == Animation::walk)
 				nextanim = Animation::run;
 			else
@@ -749,7 +763,7 @@ void CruAvatarMoverProcess::handleModernNormalMode() {
 	}
 
 	Animation::Sequence nextanim = Animation::walk;
-	if (hasMovementFlags(MOVE_RUN)) {
+	if (isRunActive()) {
 		if (lastanim == Animation::run
 			|| lastanim == Animation::startRun
 			|| lastanim == Animation::startRunSmallWeapon
@@ -813,7 +827,7 @@ void CruAvatarMoverProcess::handleCombatMode() {
 		if (hasMovementFlags(MOVE_STEP)) {
 			nextanim = avatar->isKneeling() ?
 							Animation::kneelingAdvance : Animation::advance;
-		} else if (hasMovementFlags(MOVE_RUN) && avatar->hasAnim(Animation::combatRunSmallWeapon)) {
+		} else if (isRunActive() && avatar->hasAnim(Animation::combatRunSmallWeapon)) {
 			// Take a step before running
 			if (lastanim == Animation::walk || _isAnimRunningJumping(lastanim) || _isAnimStartRunning(lastanim))
 				nextanim = Animation::combatRunSmallWeapon;
@@ -898,7 +912,7 @@ void CruAvatarMoverProcess::handleCombatMode() {
 			return;
 
 		Animation::Sequence nextanim = Animation::combatStand;
-		if ((lastanim == Animation::run || lastanim == Animation::combatRunSmallWeapon) && !hasMovementFlags(MOVE_RUN)) {
+		if ((lastanim == Animation::run || lastanim == Animation::combatRunSmallWeapon) && !isRunActive()) {
 			// want to go back to combat mode  from run
 			nextanim = Animation::stopRunningAndDrawSmallWeapon;
 		} else if (hasMovementFlags(MOVE_BACK)) {
@@ -906,7 +920,7 @@ void CruAvatarMoverProcess::handleCombatMode() {
 			nextdir = Direction_Invert(direction);
 		}
 
-		if (hasMovementFlags(MOVE_RUN)) {
+		if (isRunActive()) {
 			nextanim = Animation::combatRunSmallWeapon;
 		}
 
@@ -1008,7 +1022,7 @@ void CruAvatarMoverProcess::handleNormalMode() {
 
 	Animation::Sequence nextanim = Animation::walk;
 
-	if (hasMovementFlags(MOVE_RUN)) {
+	if (isRunActive()) {
 		if (lastanim == Animation::run
 			|| lastanim == Animation::startRun
 			|| lastanim == Animation::startRunSmallWeapon

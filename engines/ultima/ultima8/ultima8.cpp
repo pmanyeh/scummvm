@@ -135,10 +135,11 @@ Ultima8Engine::Ultima8Engine(OSystem *syst, const Ultima::UltimaGameDescription 
 																							 _hasCheated(false), _cheatsEnabled(false),
 																							 _fontOverride(false), _fontAntialiasing(false), _audioMixer(0), _inverterGump(nullptr),
 																							 _lerpFactor(256), _inBetweenFrame(false), _crusaderTeleporting(false), _moveKeyFrame(0),
-																							 _highRes(false), _modernControls(false), _smoothCamera(false), _uiDpadNav(false), _hudItemName(false),
+																							 _highRes(false), _widescreen(false), _modernControls(false), _smoothCamera(false), _uiDpadNav(false), _hudItemName(false), _passableCorpses(false),
 																							 _cheatInvincible(false), _cheatInfiniteAmmo(false), _cheatFreeShop(false), _cheatInfiniteItems(false),
 																							 _tacticalMapEnabled(false), _tacticalMapRadar(true), _tacticalMapReveal(false), _hudMinimapVisible(true),
 																							 _mapOrDatalinkHeld(false), _mapOrDatalinkTriggeredHold(false), _mapOrDatalinkDownMs(0),
+																							 _pendingScreenChange(false), _pendingScreenChangeMs(0), _lastOverlayW(0), _lastOverlayH(0),
 																							 _priorFrameCounterTime(0) {
 	_instance = this;
 	_tacticalMap = new CruTacticalMap();
@@ -417,6 +418,14 @@ void Ultima8Engine::pauseEngineIntern(bool pause) {
 	_mapOrDatalinkHeld = false;
 	_mapOrDatalinkTriggeredHold = false;
 
+	// Always restore Keymapper and cursor visibility when ScummVM's own GUI dialogs pause the engine
+	if (pause) {
+		if (_eventMan && _eventMan->getKeymapper())
+			_eventMan->getKeymapper()->setEnabled(true);
+		if (_mouse)
+			_mouse->setHiddenForGamepad(false);
+	}
+
 	// Re-disable OS IME text input when returning to gameplay from GUI dialogs
 	if (!pause)
 		g_system->setFeatureState(OSystem::kFeatureVirtualKeyboard, false);
@@ -526,16 +535,18 @@ Common::Error Ultima8Engine::startupGame() {
 	// on by default (as the checkbox of the game options)
 	_highRes = !ConfMan.hasKey("usehighres") || ConfMan.getBool("usehighres");
 
+	int width = 0;
+	int height = 0;
 	if (GAME_IS_U8) {
 		ConfMan.registerDefault("width", _highRes ? U8_HIRES_SCREEN_WIDTH : U8_DEFAULT_SCREEN_WIDTH);
 		ConfMan.registerDefault("height", _highRes ? U8_HIRES_SCREEN_HEIGHT : U8_DEFAULT_SCREEN_HEIGHT);
+		width = ConfMan.getInt("width");
+		height = ConfMan.getInt("height");
 	} else {
-		ConfMan.registerDefault("width", _highRes ? CRUSADER_HIRES_SCREEN_WIDTH : CRUSADER_DEFAULT_SCREEN_WIDTH);
-		ConfMan.registerDefault("height", _highRes ? CRUSADER_HIRES_SCREEN_HEIGHT : CRUSADER_DEFAULT_SCREEN_HEIGHT);
+		ConfMan.registerDefault("widescreen", true);
+		_widescreen = ConfMan.getBool("widescreen");
+		computeCrusaderResolution(width, height, true);
 	}
-
-	int width = ConfMan.getInt("width");
-	int height = ConfMan.getInt("height");
 	Common::Error err = changeVideoMode(width, height);
 	if (err.getCode() != Common::kNoError)
 		return err;
@@ -698,12 +709,22 @@ Common::Error Ultima8Engine::runGame() {
 
 		// Sync GUI/Game keymap before polling so the very first gamepad/key event
 		// after a modal opens or closes uses the right keymap.
+		// Keep Keymapper disabled while CruTacticalMapGump is active so raw gamepad
+		// stick/D-Pad/face/shoulder controls are not intercepted by VirtualMouse/GUI keymap.
 		if (_desktopGump && _eventMan) {
 			Gump *curModal = dynamic_cast<ModalGump *>(_desktopGump->GetFocusChild());
 			if (!curModal)
 				curModal = _desktopGump->FindGump<ModalGump>();
-			_eventMan->getKeymapper()->setEnabledKeymapType(
-				curModal ? Common::Keymap::kKeymapTypeGui : Common::Keymap::kKeymapTypeGame);
+			CruTacticalMapGump *tmap = dynamic_cast<CruTacticalMapGump *>(curModal);
+			bool tacticalMapActive = (tmap && !tmap->IsClosing());
+			Common::Keymapper *km = _eventMan->getKeymapper();
+			km->setEnabled(!tacticalMapActive);
+			if (!tacticalMapActive) {
+				km->setEnabledKeymapType(
+					curModal ? Common::Keymap::kKeymapTypeGui : Common::Keymap::kKeymapTypeGame);
+				if (curModal && _mouse)
+					_mouse->setHiddenForGamepad(false);
+			}
 		}
 
 		// get & handle all events in queue
@@ -909,31 +930,118 @@ void Ultima8Engine::paint() {
 		screen->update();
 }
 
-Common::Error Ultima8Engine::changeVideoMode(int width, int height) {
-	if (_screen) {
+void Ultima8Engine::computeCrusaderResolution(int &width, int &height, bool probeWindow) {
+	// Explicit manual width/height in scummvm.ini always takes priority
+	if (ConfMan.hasKey("width") && ConfMan.hasKey("height")) {
+		int mw = ConfMan.getInt("width");
+		int mh = ConfMan.getInt("height");
+		if (mw >= 320 && mh >= 200) {
+			width = mw;
+			height = mh;
+			return;
+		}
+	}
+
+	if (!_widescreen) {
+		width = _highRes ? CRUSADER_HIRES_SCREEN_WIDTH : CRUSADER_DEFAULT_SCREEN_WIDTH;
+		height = _highRes ? CRUSADER_HIRES_SCREEN_HEIGHT : CRUSADER_DEFAULT_SCREEN_HEIGHT;
+		return;
+	}
+
+	// Hor+ widescreen: fix vertical height for 1:1 square pixels and expand horizontal FOV.
+	// Standard (usehighres=false): 480p height (854x480 @ 16:9, 768x480 @ 16:10)
+	// High-res (usehighres=true):  720p height (1280x720 @ 16:9, 1152x720 @ 16:10)
+	height = _highRes ? 720 : CRUSADER_DEFAULT_SCREEN_HEIGHT;
+
+	double aspect = 16.0 / 9.0;
+	Common::String prefAspect = ConfMan.hasKey("widescreen_aspect") ? ConfMan.get("widescreen_aspect") : "auto";
+	prefAspect.toLowercase();
+	if (prefAspect == "16:10") {
+		aspect = 16.0 / 10.0;
+	} else if (prefAspect == "16:9") {
+		aspect = 16.0 / 9.0;
+	} else if (prefAspect == "21:9") {
+		aspect = 21.0 / 9.0;
+	} else {
+		int ovW = g_system ? g_system->getOverlayWidth() : 0;
+		int ovH = g_system ? g_system->getOverlayHeight() : 0;
+		if ((ovW <= 0 || ovH <= 0) && probeWindow && g_system) {
+			// Probe initial display/window dimensions on direct CLI launch
+			initGraphics(854, 480, nullptr);
+			ovW = g_system->getOverlayWidth();
+			ovH = g_system->getOverlayHeight();
+		}
+		if (ovW > 0 && ovH > 0) {
+			double r = (double)ovW / (double)ovH;
+			// Only adopt display aspect when it is genuinely widescreen (>= 1.45, e.g. 16:10/16:9/21:9);
+			// if currently in a 4:3 window, default cleanly to 16:9 so toggling Widescreen ON takes effect.
+			if (r >= 1.45) {
+				aspect = CLIP<double>(r, 1.45, 2.39);
+			}
+		}
+	}
+
+	width = ((int)floor((double)height * aspect + 0.5) + 1) & ~1;
+	if (width < CRUSADER_DEFAULT_SCREEN_WIDTH)
+		width = CRUSADER_DEFAULT_SCREEN_WIDTH;
+}
+
+Common::Error Ultima8Engine::changeVideoMode(int width, int height, bool rebuildFonts) {
+	int wantHdW = 0, wantHdH = 0;
+	const bool haveScreen = (_screen != nullptr);
+	if (haveScreen) {
+		if (!getHDTextSize(width, height, wantHdW, wantHdH))
+			wantHdW = wantHdH = 0;
 		Common::Rect32 old_dims = _screen->getSurfaceDims();
-		if (width == old_dims.width() && height == old_dims.height())
+		int curHdW = _hdScreen ? _hdScreen->getSurfaceDims().width() : 0;
+		int curHdH = _hdScreen ? _hdScreen->getSurfaceDims().height() : 0;
+		if (width == old_dims.width() && height == old_dims.height() &&
+			wantHdW == curHdW && wantHdH == curHdH)
 			return Common::kNoError;
 	}
 
 	// Set Screen Resolution
 	debug(1, "Setting Video Mode %dx%d...", width, height);
 
-	initGraphics(width, height, nullptr);
-
-	Graphics::PixelFormat format = g_system->getScreenFormat();
-	if (format.bytesPerPixel != 2 && format.bytesPerPixel != 4) {
-		return Common::kUnsupportedColorMode;
-	}
-
+	Graphics::PixelFormat format;
 	int hdWidth = 0, hdHeight = 0;
-	if (getHDTextSize(width, height, hdWidth, hdHeight)) {
-		debug(1, "High-res text layer %dx%d", hdWidth, hdHeight);
-		initGraphics(hdWidth, hdHeight, &format);
-		if (g_system->getScreenFormat() != format) {
-			warning("High-res text layer unavailable");
+	if (haveScreen) {
+		format = g_system->getScreenFormat();
+		if (format.bytesPerPixel != 2 && format.bytesPerPixel != 4) {
+			initGraphics(width, height, nullptr);
+			format = g_system->getScreenFormat();
+			if (format.bytesPerPixel != 2 && format.bytesPerPixel != 4)
+				return Common::kUnsupportedColorMode;
+		}
+		if (wantHdW > 0 && wantHdH > 0) {
+			debug(1, "High-res text layer %dx%d", wantHdW, wantHdH);
+			initGraphics(wantHdW, wantHdH, &format);
+			if (g_system->getScreenFormat() == format) {
+				hdWidth = wantHdW;
+				hdHeight = wantHdH;
+			} else {
+				warning("High-res text layer unavailable");
+				initGraphics(width, height, &format);
+			}
+		} else {
 			initGraphics(width, height, &format);
-			hdWidth = hdHeight = 0;
+		}
+	} else {
+		initGraphics(width, height, nullptr);
+
+		format = g_system->getScreenFormat();
+		if (format.bytesPerPixel != 2 && format.bytesPerPixel != 4) {
+			return Common::kUnsupportedColorMode;
+		}
+
+		if (getHDTextSize(width, height, hdWidth, hdHeight)) {
+			debug(1, "High-res text layer %dx%d", hdWidth, hdHeight);
+			initGraphics(hdWidth, hdHeight, &format);
+			if (g_system->getScreenFormat() != format) {
+				warning("High-res text layer unavailable");
+				initGraphics(width, height, &format);
+				hdWidth = hdHeight = 0;
+			}
 		}
 	}
 
@@ -959,6 +1067,14 @@ Common::Error Ultima8Engine::changeVideoMode(int width, int height) {
 		_paletteManager->PixelFormatChanged(format);
 	}
 
+	if (rebuildFonts && _fontManager && _gameData) {
+		_fontManager->resetGameFonts();
+		_fontManager->loadTTFont(0, "Vera.ttf", 18, 0xFFFFFF, 0);
+		_fontManager->loadTTFont(1, "VeraBd.ttf", 12, 0xFFFFFF, 0);
+		_fontManager->loadTTFont(2, "Vera.ttf", 8, 0xA0A0A0, 0);
+		_gameData->setupFontOverrides();
+	}
+
 	if (!_desktopGump) {
 		_desktopGump = new DesktopGump(0, 0, width, height);
 		_desktopGump->InitGump(0);
@@ -968,9 +1084,44 @@ Common::Error Ultima8Engine::changeVideoMode(int width, int height) {
 		_desktopGump->RenderSurfaceChanged();
 	}
 
+	if (_mouse)
+		_mouse->invalidateCursor();
+
+	if (g_system) {
+		_lastOverlayW = g_system->getOverlayWidth();
+		_lastOverlayH = g_system->getOverlayHeight();
+	}
+
 	paint();
 
 	return Common::kNoError;
+}
+
+void Ultima8Engine::refreshVideoModeForScreenChange() {
+	if (!_screen || !_desktopGump || !_gameData || !_fontManager)
+		return;
+
+	Common::Rect32 curDims = _screen->getSurfaceDims();
+	int gameW = curDims.width();
+	int gameH = curDims.height();
+	if (GAME_IS_CRUSADER && _widescreen) {
+		computeCrusaderResolution(gameW, gameH, false);
+	}
+
+	int wantHdW = 0, wantHdH = 0;
+	if (!getHDTextSize(gameW, gameH, wantHdW, wantHdH))
+		wantHdW = wantHdH = 0;
+
+	int curHdW = _hdScreen ? _hdScreen->getSurfaceDims().width() : 0;
+	int curHdH = _hdScreen ? _hdScreen->getSurfaceDims().height() : 0;
+
+	// Ignore no-op or sub-pixel rounding changes (prevents feedback loop from our own initGraphics)
+	if (gameW == curDims.width() && gameH == curDims.height() &&
+		ABS(wantHdW - curHdW) <= 2 && ABS(wantHdH - curHdH) <= 2) {
+		return;
+	}
+
+	changeVideoMode(gameW, gameH, true);
 }
 
 bool Ultima8Engine::getHDTextSize(int width, int height, int &hdWidth, int &hdHeight) const {
@@ -1038,7 +1189,12 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 	}
 
 	Common::Keymapper *const keymapper = _eventMan->getKeymapper();
-	keymapper->setEnabledKeymapType(modal ? Common::Keymap::kKeymapTypeGui : Common::Keymap::kKeymapTypeGame);
+	CruTacticalMapGump *activeTmap = dynamic_cast<CruTacticalMapGump *>(modal);
+	bool tacticalMapActive = (activeTmap && !activeTmap->IsClosing());
+	keymapper->setEnabled(!tacticalMapActive);
+	if (!tacticalMapActive) {
+		keymapper->setEnabledKeymapType(modal ? Common::Keymap::kKeymapTypeGui : Common::Keymap::kKeymapTypeGame);
+	}
 
 	switch (event.type) {
 	case Common::EVENT_KEYDOWN:
@@ -1073,15 +1229,21 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 		}
 		break;
 
-	case Common::EVENT_MOUSEMOVE:
+	case Common::EVENT_MOUSEMOVE: {
+		int32 prevX = 0, prevY = 0;
+		_mouse->getMouseCoords(prevX, prevY);
+		if (event.mouse.x != prevX || event.mouse.y != prevY)
+			_mouse->setHiddenForGamepad(false);
 		_mouse->setMouseCoords(event.mouse.x, event.mouse.y);
 		if (!modal && _avatarMoverProcess)
 			_avatarMoverProcess->onMouseMove();
 		break;
+	}
 
 	case Common::EVENT_LBUTTONDOWN:
 	case Common::EVENT_MBUTTONDOWN:
 	case Common::EVENT_RBUTTONDOWN: {
+		_mouse->setHiddenForGamepad(false);
 		Mouse::MouseButton button = Mouse::BUTTON_LEFT;
 		if (event.type == Common::EVENT_RBUTTONDOWN)
 			button = Mouse::BUTTON_RIGHT;
@@ -1109,6 +1271,7 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 
 	case Common::EVENT_WHEELUP:
 	case Common::EVENT_WHEELDOWN:
+		_mouse->setHiddenForGamepad(false);
 		if (modal) {
 			CruTacticalMapGump *tmapGump = dynamic_cast<CruTacticalMapGump *>(modal);
 			if (tmapGump)
@@ -1125,6 +1288,10 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 		break;
 
 	case Common::EVENT_JOYAXIS_MOTION:
+		if (GAME_IS_CRUSADER && ABS(event.joystick.position) > 6000 &&
+		    (!modal || dynamic_cast<CruTacticalMapGump *>(modal))) {
+			_mouse->setHiddenForGamepad(true);
+		}
 		if (modal) {
 			CruTacticalMapGump *tmapGump = dynamic_cast<CruTacticalMapGump *>(modal);
 			if (tmapGump)
@@ -1135,9 +1302,22 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 		break;
 
 	case Common::EVENT_JOYBUTTON_DOWN:
+		if (GAME_IS_CRUSADER && (!modal || dynamic_cast<CruTacticalMapGump *>(modal))) {
+			_mouse->setHiddenForGamepad(true);
+		}
 		if (modal) {
 			CruTacticalMapGump *tmapGump = dynamic_cast<CruTacticalMapGump *>(modal);
-			if (tmapGump && event.joystick.button != Common::JOYSTICK_BUTTON_A) {
+			if (tmapGump) {
+				if (event.joystick.button == Common::JOYSTICK_BUTTON_A) {
+					// If the cursor is hovering a panel button, A clicks it; otherwise center on player
+					int32 mx = 0, my = 0;
+					_mouse->getMouseCoords(mx, my);
+					Gump *hit = tmapGump->FindGump(mx, my);
+					if (hit && hit != tmapGump) {
+						_mouse->buttonDown(Mouse::BUTTON_LEFT);
+						break;
+					}
+				}
 				if (tmapGump->onJoyButtonDown(event.joystick.button))
 					break;
 			}
@@ -1196,8 +1376,13 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 		break;
 
 	case Common::EVENT_JOYBUTTON_UP:
-		if (modal && event.joystick.button == Common::JOYSTICK_BUTTON_A) {
-			_mouse->buttonUp(Mouse::BUTTON_LEFT);
+		if (modal) {
+			CruTacticalMapGump *tmapGump = dynamic_cast<CruTacticalMapGump *>(modal);
+			if (tmapGump && tmapGump->onJoyButtonUp(event.joystick.button))
+				break;
+			if (event.joystick.button == Common::JOYSTICK_BUTTON_A) {
+				_mouse->buttonUp(Mouse::BUTTON_LEFT);
+			}
 		}
 		break;
 
@@ -1207,6 +1392,11 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 
 	case Common::EVENT_CUSTOM_ENGINE_ACTION_END:
 		handleActionUp((KeybindingAction)event.customType);
+		break;
+
+	case Common::EVENT_SCREEN_CHANGED:
+		_pendingScreenChange = true;
+		_pendingScreenChangeMs = g_system->getMillis();
 		break;
 
 	case Common::EVENT_QUIT:
@@ -1220,6 +1410,25 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 }
 
 void Ultima8Engine::handleDelayedEvents() {
+	if (g_system && _screen) {
+		int ovW = g_system->getOverlayWidth();
+		int ovH = g_system->getOverlayHeight();
+		if (ovW > 0 && ovH > 0 && (ovW != _lastOverlayW || ovH != _lastOverlayH)) {
+			_lastOverlayW = ovW;
+			_lastOverlayH = ovH;
+			_pendingScreenChange = true;
+			_pendingScreenChangeMs = g_system->getMillis();
+		}
+	}
+
+	if (_pendingScreenChange) {
+		uint32 now = g_system->getMillis();
+		if (now - _pendingScreenChangeMs >= 150) {
+			_pendingScreenChange = false;
+			refreshVideoModeForScreenChange();
+		}
+	}
+
 	if (_mapOrDatalinkHeld && !_mapOrDatalinkTriggeredHold) {
 		uint32 now = g_system->getMillis();
 		if (now - _mapOrDatalinkDownMs >= 350) {
@@ -1904,6 +2113,7 @@ void Ultima8Engine::applyGameSettings() {
 		ConfMan.registerDefault("smooth_camera", true);
 		ConfMan.registerDefault("ui_dpad_nav", true);
 		ConfMan.registerDefault("hud_item_name", true);
+		ConfMan.registerDefault("passable_corpses", true);
 		ConfMan.registerDefault("cheat_invincible", false);
 		ConfMan.registerDefault("cheat_infinite_ammo", false);
 		ConfMan.registerDefault("cheat_free_shop", false);
@@ -1911,10 +2121,17 @@ void Ultima8Engine::applyGameSettings() {
 		ConfMan.registerDefault("tactical_map", true);
 		ConfMan.registerDefault("tactical_map_radar", true);
 		ConfMan.registerDefault("tactical_map_reveal", false);
+		ConfMan.registerDefault("widescreen", true);
+		bool newHighRes = !ConfMan.hasKey("usehighres") || ConfMan.getBool("usehighres");
+		bool newWidescreen = ConfMan.getBool("widescreen");
+		bool videoChanged = (newHighRes != _highRes || newWidescreen != _widescreen);
+		_highRes = newHighRes;
+		_widescreen = newWidescreen;
 		_modernControls = ConfMan.getBool("modern_controls");
 		_smoothCamera = ConfMan.getBool("smooth_camera");
 		_uiDpadNav = ConfMan.getBool("ui_dpad_nav");
 		_hudItemName = ConfMan.getBool("hud_item_name");
+		_passableCorpses = ConfMan.getBool("passable_corpses");
 		_cheatInvincible = ConfMan.getBool("cheat_invincible");
 		_cheatInfiniteAmmo = ConfMan.getBool("cheat_infinite_ammo");
 		_cheatFreeShop = ConfMan.getBool("cheat_free_shop");
@@ -1922,6 +2139,12 @@ void Ultima8Engine::applyGameSettings() {
 		_tacticalMapEnabled = ConfMan.getBool("tactical_map");
 		_tacticalMapRadar = ConfMan.getBool("tactical_map_radar");
 		_tacticalMapReveal = ConfMan.getBool("tactical_map_reveal");
+
+		if (videoChanged && _screen) {
+			int w = 0, h = 0;
+			computeCrusaderResolution(w, h, false);
+			changeVideoMode(w, h, true);
+		}
 
 		CruTacticalMapHudGump::updateHud();
 
@@ -1931,10 +2154,12 @@ void Ultima8Engine::applyGameSettings() {
 			keymapper->setGameKeymapState("crusader_modern", _modernControls);
 		}
 	} else {
+		_widescreen = false;
 		_modernControls = false;
 		_smoothCamera = false;
 		_uiDpadNav = false;
 		_hudItemName = false;
+		_passableCorpses = false;
 		_cheatInvincible = false;
 		_cheatInfiniteAmmo = false;
 		_cheatFreeShop = false;

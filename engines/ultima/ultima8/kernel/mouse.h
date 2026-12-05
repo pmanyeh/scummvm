@@ -123,6 +123,7 @@ private:
 
 	int _walkThreshold;
 	int _runThreshold;
+	bool _hiddenForGamepad;
 private:
 	void startDragging(int mx, int my);
 	void moveDragging(int mx, int my);
@@ -217,6 +218,18 @@ public:
 	void resetMouseOverGump() { _mouseOverGump = 0; }
 
 	void update();
+	void invalidateCursor() {
+		_lastMouseFrame = -1;
+	}
+	void setHiddenForGamepad(bool hidden) {
+		if (_hiddenForGamepad != hidden) {
+			_hiddenForGamepad = hidden;
+			_lastMouseFrame = -1;
+		}
+	}
+	bool isHiddenForGamepad() const {
+		return _hiddenForGamepad;
+	}
 };
 
 } // End of namespace Ultima8

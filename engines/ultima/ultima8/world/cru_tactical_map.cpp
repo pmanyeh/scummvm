@@ -25,14 +25,19 @@
 #include "common/scummsys.h"
 #include "common/system.h"
 #include "common/util.h"
+#include "ultima/ultima8/ultima8.h"
+#include "ultima/ultima8/games/game_data.h"
+#include "ultima/ultima8/gfx/main_shape_archive.h"
 #include "ultima/ultima8/gfx/render_surface.h"
 #include "ultima/ultima8/gfx/shape_info.h"
 #include "ultima/ultima8/gfx/texture.h"
+#include "ultima/ultima8/misc/direction_util.h"
 #include "ultima/ultima8/world/actors/actor.h"
 #include "ultima/ultima8/world/actors/main_actor.h"
 #include "ultima/ultima8/world/current_map.h"
 #include "ultima/ultima8/world/get_object.h"
 #include "ultima/ultima8/world/item.h"
+#include "ultima/ultima8/world/map_glob.h"
 #include "ultima/ultima8/world/teleport_egg.h"
 #include "ultima/ultima8/world/world.h"
 
@@ -104,6 +109,86 @@ inline bool CruTacticalMap::testFogWorld(const byte *fog, int32 wx, int32 wy) {
 	return (fog[bit >> 3] & (1u << (bit & 7))) != 0;
 }
 
+static bool computeFootpadBounds(const Point3 &pt, const ShapeInfo *si,
+                                 int32 xd, int32 yd, int32 zd,
+                                 int32 &x0, int32 &y0, int32 &x1, int32 &y1) {
+	if (xd <= 0 && yd <= 0)
+		return false;
+
+	if (xd <= 0) {
+		// Flat vertical wall/door/cutaway panel aligned along Y (sx == 0 in TYPEFLAG.DAT)
+		if (!si->is_solid() || zd < 8)
+			return false;
+		x0 = pt.x - 16;
+		x1 = pt.x;
+	} else {
+		x0 = pt.x - xd;
+		x1 = pt.x;
+	}
+
+	if (yd <= 0) {
+		// Flat vertical wall/door/cutaway panel aligned along X (sy == 0 in TYPEFLAG.DAT)
+		if (!si->is_solid() || zd < 8)
+			return false;
+		y0 = pt.y - 16;
+		y1 = pt.y;
+	} else {
+		y0 = pt.y - yd;
+		y1 = pt.y;
+	}
+
+	return true;
+}
+
+void CruTacticalMap::addFloorQuadClipped(Common::Array<QuadItem> &dst, const byte *fog, bool showFullMap,
+                                         int32 x0, int32 y0, int32 x1, int32 y1) {
+	if (showFullMap || !fog) {
+		dst.push_back({ x0, y0, x1, y1 });
+		return;
+	}
+
+	const int32 cx0 = MAX<int32>(0, x0 / FOW_CELL_SIZE);
+	const int32 cx1 = MIN<int32>(FOW_GRID - 1, (x1 - 1) / FOW_CELL_SIZE);
+	const int32 cy0 = MAX<int32>(0, y0 / FOW_CELL_SIZE);
+	const int32 cy1 = MIN<int32>(FOW_GRID - 1, (y1 - 1) / FOW_CELL_SIZE);
+	if (cx0 > cx1 || cy0 > cy1)
+		return;
+
+	if (cx0 == cx1 && cy0 == cy1) {
+		const int32 bit = cy0 * FOW_GRID + cx0;
+		if (fog[bit >> 3] & (1u << (bit & 7)))
+			dst.push_back({ x0, y0, x1, y1 });
+		return;
+	}
+
+	// Subdivide large Crusader floor tiles (e.g. 512x512) into maximal horizontal runs
+	// of explored 64x64 FOW cells so tiles straddling solid walls never protrude past them.
+	for (int32 cy = cy0; cy <= cy1; ++cy) {
+		const int32 ry0 = MAX<int32>(y0, cy * FOW_CELL_SIZE);
+		const int32 ry1 = MIN<int32>(y1, (cy + 1) * FOW_CELL_SIZE);
+		if (ry0 >= ry1)
+			continue;
+
+		int32 runStart = -1;
+		for (int32 cx = cx0; cx <= cx1 + 1; ++cx) {
+			bool vis = false;
+			if (cx <= cx1) {
+				const int32 bit = cy * FOW_GRID + cx;
+				vis = (fog[bit >> 3] & (1u << (bit & 7))) != 0;
+			}
+			if (vis && runStart < 0) {
+				runStart = cx;
+			} else if (!vis && runStart >= 0) {
+				const int32 rx0 = MAX<int32>(x0, runStart * FOW_CELL_SIZE);
+				const int32 rx1 = MIN<int32>(x1, cx * FOW_CELL_SIZE);
+				if (rx0 < rx1)
+					dst.push_back({ rx0, ry0, rx1, ry1 });
+				runStart = -1;
+			}
+		}
+	}
+}
+
 void CruTacticalMap::revealLineOfSight(const CurrentMap &curMap,
                                        int32 worldX, int32 worldY, int32 worldZ,
                                        int32 radius) {
@@ -119,6 +204,57 @@ void CruTacticalMap::revealLineOfSight(const CurrentMap &curMap,
 
 	const int32 originGx = worldX / BLOCKER_CELL;
 	const int32 originGy = worldY / BLOCKER_CELL;
+
+	auto stampBlocker = [&](const Point3 &pt, const ShapeInfo *si, int32 xd, int32 yd, int32 zd) {
+		if (!si || si->is_editor() || si->is_translucent() || !si->is_solid())
+			return;
+
+		// Crusader South/East cutaway room boundary walls (e.g. shapes 1389/1395) are solid
+		// zero-thickness vertical strips with sz==1 (zd==8) and no SI_LAND flag at floor level.
+		const bool isCutawayRoomEdge = (!si->is_land() && zd >= 8 && zd < 20 &&
+		                                ((xd <= 0 && yd >= 64) || (yd <= 0 && xd >= 64)));
+		if (zd < 20 && !isCutawayRoomEdge)
+			return;
+
+		// Only tall walls/doors intersecting Silencer's torso/eye height (or floor-level cutaway edges) block LOS
+		const int32 z0 = pt.z;
+		const int32 z1 = pt.z + zd;
+		if (isCutawayRoomEdge) {
+			if (z0 > worldZ + 24 || z1 < worldZ - 8)
+				return;
+		} else {
+			if (z0 >= worldZ + 44 || z1 < worldZ + 16)
+				return;
+		}
+
+		int32 x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+		if (!computeFootpadBounds(pt, si, xd, yd, zd, x0, y0, x1, y1))
+			return;
+
+		// Crusader world coordinates place walls at [32*a - 2 .. 32*b - 2].
+		// Trim 4 units inside each edge when snapping to the 32-unit blocker grid so
+		// South (+Y) and East (+X) walls don't spill 30 units into the room's open cell.
+		int32 gx0 = ((x0 + 4) / BLOCKER_CELL) - originGx + BLOCKER_HALF;
+		int32 gx1 = ((x1 - 5) / BLOCKER_CELL) - originGx + BLOCKER_HALF;
+		int32 gy0 = ((y0 + 4) / BLOCKER_CELL) - originGy + BLOCKER_HALF;
+		int32 gy1 = ((y1 - 5) / BLOCKER_CELL) - originGy + BLOCKER_HALF;
+		if (gx1 < gx0) gx1 = gx0;
+		if (gy1 < gy0) gy1 = gy0;
+
+		gx0 = CLIP<int32>(gx0, 0, BLOCKER_DIM - 1);
+		gx1 = CLIP<int32>(gx1, 0, BLOCKER_DIM - 1);
+		gy0 = CLIP<int32>(gy0, 0, BLOCKER_DIM - 1);
+		gy1 = CLIP<int32>(gy1, 0, BLOCKER_DIM - 1);
+
+		for (int32 gy = gy0; gy <= gy1; ++gy) {
+			byte *row = blockers + gy * BLOCKER_DIM;
+			for (int32 gx = gx0; gx <= gx1; ++gx)
+				row[gx] = 1;
+		}
+	};
+
+	GameData *gamedata = GameData::get_instance();
+	MainShapeArchive *mainShapes = gamedata ? gamedata->getMainShapes() : nullptr;
 
 	const int32 chunkSize = (int32)curMap.getChunkSize();
 	const int32 minCx = CLIP<int32>((worldX - radius) / chunkSize - 1, 0, MAP_NUM_CHUNKS - 1);
@@ -138,43 +274,38 @@ void CruTacticalMap::revealLineOfSight(const CurrentMap &curMap,
 				if (item->hasFlags(Item::FLG_CONTAINED | Item::FLG_EQUIPPED | Item::FLG_INVISIBLE))
 					continue;
 				const ShapeInfo *si = item->getShapeInfo();
-				if (!si || si->is_editor() || si->is_translucent() || !si->is_solid())
+				if (!si)
 					continue;
+
+				// Read-only expansion of unexpanded GlobEggs near chunk edges
+				if (si->_family == ShapeInfo::SF_GLOBEGG && !item->hasFlags(Item::FLG_FASTAREA)) {
+					if (gamedata && mainShapes) {
+						const MapGlob *glob = gamedata->getGlob(item->getQuality());
+						if (glob) {
+							Point3 gpt = item->getLocation();
+							const int32 baseX = (gpt.x & ~0x3FF);
+							const int32 baseY = (gpt.y & ~0x3FF);
+							for (const GlobItem &gi : glob->getContents()) {
+								const ShapeInfo *gsi = mainShapes->getShapeInfo(gi.shape);
+								if (!gsi)
+									continue;
+								Point3 ipt(baseX + (gi.x << 2) + 2, baseY + (gi.y << 2) + 2, gpt.z + gi.z);
+								int32 xd = 0, yd = 0, zd = 0;
+								gsi->getFootpadWorld(xd, yd, zd, 0);
+								stampBlocker(ipt, gsi, xd, yd, zd);
+							}
+						}
+					}
+					continue;
+				}
+
 				if (dynamic_cast<const Actor *>(item))
 					continue;
 
 				Point3 pt = item->getLocation();
 				int32 xd = 0, yd = 0, zd = 0;
 				item->getFootpadWorld(xd, yd, zd);
-				if (xd <= 0 || yd <= 0 || zd < 20)
-					continue;
-
-				// Only tall walls and closed doors intersecting Silencer's torso/eye height block LOS
-				const int32 z0 = pt.z;
-				const int32 z1 = pt.z + zd;
-				if (z0 >= worldZ + 44 || z1 < worldZ + 16)
-					continue;
-
-				const int32 x0 = pt.x - xd;
-				const int32 y0 = pt.y - yd;
-				const int32 x1 = pt.x;
-				const int32 y1 = pt.y;
-
-				int32 gx0 = (x0 / BLOCKER_CELL) - originGx + BLOCKER_HALF;
-				int32 gx1 = ((x1 - 1) / BLOCKER_CELL) - originGx + BLOCKER_HALF;
-				int32 gy0 = (y0 / BLOCKER_CELL) - originGy + BLOCKER_HALF;
-				int32 gy1 = ((y1 - 1) / BLOCKER_CELL) - originGy + BLOCKER_HALF;
-
-				gx0 = CLIP<int32>(gx0, 0, BLOCKER_DIM - 1);
-				gx1 = CLIP<int32>(gx1, 0, BLOCKER_DIM - 1);
-				gy0 = CLIP<int32>(gy0, 0, BLOCKER_DIM - 1);
-				gy1 = CLIP<int32>(gy1, 0, BLOCKER_DIM - 1);
-
-				for (int32 gy = gy0; gy <= gy1; ++gy) {
-					byte *row = blockers + gy * BLOCKER_DIM;
-					for (int32 gx = gx0; gx <= gx1; ++gx)
-						row[gx] = 1;
-				}
+				stampBlocker(pt, si, xd, yd, zd);
 			}
 		}
 	}
@@ -183,9 +314,9 @@ void CruTacticalMap::revealLineOfSight(const CurrentMap &curMap,
 	blockers[BLOCKER_HALF * BLOCKER_DIM + BLOCKER_HALF] = 0;
 	setFogWorld(fog, worldX, worldY);
 
-	// Precompute 180 unit ray directions (every 2 degrees)
+	// Precompute 360 unit ray directions (every 1 degree)
 	static bool trigReady = false;
-	static constexpr int NUM_RAYS = 180;
+	static constexpr int NUM_RAYS = 360;
 	static float rayCos[NUM_RAYS];
 	static float raySin[NUM_RAYS];
 	if (!trigReady) {
@@ -197,34 +328,82 @@ void CruTacticalMap::revealLineOfSight(const CurrentMap &curMap,
 		trigReady = true;
 	}
 
-	const float step = 20.0f;
-	const int maxSteps = (int)((float)radius / step);
+	const float maxDist = (float)radius;
+	const float cellStartX = (float)(originGx * BLOCKER_CELL);
+	const float cellStartY = (float)(originGy * BLOCKER_CELL);
 
+	// Exact 2D grid DDA traversal: visits every 32-unit cell along each ray without skipping
+	// thin walls or squeezing through diagonally touching wall corners.
 	for (int i = 0; i < NUM_RAYS; ++i) {
-		const float dx = rayCos[i] * step;
-		const float dy = raySin[i] * step;
-		float rx = (float)worldX;
-		float ry = (float)worldY;
+		const float dx = rayCos[i];
+		const float dy = raySin[i];
 
-		for (int s = 1; s <= maxSteps; ++s) {
-			rx += dx;
-			ry += dy;
-			const int32 wx = (int32)rx;
-			const int32 wy = (int32)ry;
+		int32 gx = BLOCKER_HALF;
+		int32 gy = BLOCKER_HALF;
 
-			const int32 gx = (wx / BLOCKER_CELL) - originGx + BLOCKER_HALF;
-			const int32 gy = (wy / BLOCKER_CELL) - originGy + BLOCKER_HALF;
-			if (gx < 0 || gx >= BLOCKER_DIM || gy < 0 || gy >= BLOCKER_DIM)
+		const int32 stepX = (dx >= 0.0f) ? 1 : -1;
+		const int32 stepY = (dy >= 0.0f) ? 1 : -1;
+
+		const float absDx = fabsf(dx);
+		const float absDy = fabsf(dy);
+		const float tDeltaX = (absDx > 1e-6f) ? ((float)BLOCKER_CELL / absDx) : 1e30f;
+		const float tDeltaY = (absDy > 1e-6f) ? ((float)BLOCKER_CELL / absDy) : 1e30f;
+
+		float tMaxX = 1e30f;
+		if (dx > 1e-6f)
+			tMaxX = (cellStartX + (float)BLOCKER_CELL - (float)worldX) / dx;
+		else if (dx < -1e-6f)
+			tMaxX = ((float)worldX - cellStartX) / (-dx);
+
+		float tMaxY = 1e30f;
+		if (dy > 1e-6f)
+			tMaxY = (cellStartY + (float)BLOCKER_CELL - (float)worldY) / dy;
+		else if (dy < -1e-6f)
+			tMaxY = ((float)worldY - cellStartY) / (-dy);
+
+		float t = 0.0f;
+		while (t <= maxDist) {
+			int32 nextGx = gx;
+			int32 nextGy = gy;
+			if (fabsf(tMaxX - tMaxY) < 0.05f) {
+				// Diagonal corner crossing: stop if both adjacent orthogonal cells are solid walls
+				const int32 cx = gx + stepX;
+				const int32 cy = gy + stepY;
+				if (cx < 0 || cx >= BLOCKER_DIM || cy < 0 || cy >= BLOCKER_DIM)
+					break;
+				if (blockers[gy * BLOCKER_DIM + cx] && blockers[cy * BLOCKER_DIM + gx])
+					break;
+				t = tMaxX;
+				tMaxX += tDeltaX;
+				tMaxY += tDeltaY;
+				nextGx = cx;
+				nextGy = cy;
+			} else if (tMaxX < tMaxY) {
+				t = tMaxX;
+				tMaxX += tDeltaX;
+				nextGx = gx + stepX;
+			} else {
+				t = tMaxY;
+				tMaxY += tDeltaY;
+				nextGy = gy + stepY;
+			}
+
+			if (t > maxDist)
+				break;
+			if (nextGx < 0 || nextGx >= BLOCKER_DIM || nextGy < 0 || nextGy >= BLOCKER_DIM)
 				break;
 
-			if (blockers[gy * BLOCKER_DIM + gx]) {
-				// Reveal the facing wall/closed door itself, then STOP the ray
-				// so nothing behind the wall or closed door is revealed.
-				setFogWorld(fog, wx, wy);
+			if (blockers[nextGy * BLOCKER_DIM + nextGx]) {
+				// Solid wall or closed door hit: stop immediately WITHOUT marking the blocker
+				// cell itself in the 64-unit fog grid so nothing behind the wall can bleed through.
 				break;
 			}
 
-			setFogWorld(fog, wx, wy);
+			gx = nextGx;
+			gy = nextGy;
+			const int32 cellWx = (originGx + gx - BLOCKER_HALF) * BLOCKER_CELL + (BLOCKER_CELL / 2);
+			const int32 cellWy = (originGy + gy - BLOCKER_HALF) * BLOCKER_CELL + (BLOCKER_CELL / 2);
+			setFogWorld(fog, cellWx, cellWy);
 		}
 	}
 }
@@ -272,21 +451,52 @@ bool CruTacticalMap::isExplored(uint32 mapNum, int32 worldX, int32 worldY) const
 bool CruTacticalMap::isWallExplored(const byte *fog, int32 x0, int32 y0, int32 x1, int32 y1) const {
 	if (!fog)
 		return false;
+
+	const int32 dx = x1 - x0;
+	const int32 dy = y1 - y0;
 	const int32 mx = (x0 + x1) / 2;
 	const int32 my = (y0 + y1) / 2;
-	if (testFogWorld(fog, mx, my))
-		return true;
-	// For elongated wall/door segments, check quarter points along the footpad
-	// so the visible face of a wall segment renders completely without leaking behind it.
-	if (x1 - x0 > FOW_CELL_SIZE || y1 - y0 > FOW_CELL_SIZE) {
-		const int32 qx1 = x0 + (x1 - x0) / 4;
-		const int32 qx3 = x1 - (x1 - x0) / 4;
-		const int32 qy1 = y0 + (y1 - y0) / 4;
-		const int32 qy3 = y1 - (y1 - y0) / 4;
-		return testFogWorld(fog, qx1, qy1) || testFogWorld(fog, qx3, qy3) ||
-		       testFogWorld(fog, qx1, qy3) || testFogWorld(fog, qx3, qy1);
+
+	// Probe just outside the wall's actual outer faces (x0/x1 or y0/y1) so South/East
+	// and North/West walls are treated symmetrically, while sampling interior points along
+	// the wall length so long walls appear as soon as any portion faces an explored room
+	// without leaking perpendicular walls hidden behind them.
+	if (dx > dy) {
+		// Wall oriented along X: its two room-facing sides are y0 (-Y) and y1 (+Y)
+		auto probeX = [fog, y0, y1, my](int32 px) -> bool {
+			return testFogWorld(fog, px, my) ||
+			       testFogWorld(fog, px, y0 - 24) ||
+			       testFogWorld(fog, px, y1 + 24);
+		};
+		if (probeX(mx))
+			return true;
+		for (int32 px = x0 + 32; px <= x1 - 32; px += FOW_CELL_SIZE) {
+			if (probeX(px))
+				return true;
+		}
+		return false;
+	} else if (dy > dx) {
+		// Wall oriented along Y: its two room-facing sides are x0 (-X) and x1 (+X)
+		auto probeY = [fog, x0, x1, mx](int32 py) -> bool {
+			return testFogWorld(fog, mx, py) ||
+			       testFogWorld(fog, x0 - 24, py) ||
+			       testFogWorld(fog, x1 + 24, py);
+		};
+		if (probeY(my))
+			return true;
+		for (int32 py = y0 + 32; py <= y1 - 32; py += FOW_CELL_SIZE) {
+			if (probeY(py))
+				return true;
+		}
+		return false;
+	} else {
+		// Square pillar / crate / corner post: probe all 4 adjacent faces
+		return testFogWorld(fog, mx, my) ||
+		       testFogWorld(fog, x0 - 24, my) ||
+		       testFogWorld(fog, x1 + 24, my) ||
+		       testFogWorld(fog, mx, y0 - 24) ||
+		       testFogWorld(fog, mx, y1 + 24);
 	}
-	return false;
 }
 
 Common::String CruTacticalMap::getSidecarFilename(const Common::String &targetName, int slot) {
@@ -492,6 +702,22 @@ void CruTacticalMap::drawClippedLine(RenderSurface *surf, const Common::Rect32 &
 	}
 }
 
+static inline void fillClippedRect(RenderSurface *surf, const Common::Rect32 &clip,
+                                   uint32 col, int32 x0, int32 y0, int32 x1, int32 y1,
+                                   bool blended = false) {
+	const int32 l = MAX<int32>(x0, clip.left);
+	const int32 t = MAX<int32>(y0, clip.top);
+	const int32 r = MIN<int32>(x1, clip.right);
+	const int32 b = MIN<int32>(y1, clip.bottom);
+	if (l >= r || t >= b)
+		return;
+	Common::Rect32 rect(l, t, r, b);
+	if (blended)
+		surf->fillBlended(col, rect);
+	else
+		surf->fill32(col, rect);
+}
+
 void CruTacticalMap::fillIsoQuad(RenderSurface *surf, const Common::Rect32 &clip,
                                  const QuadItem &q, int32 centerX, int32 centerY,
                                  int32 vpCx, int32 vpCy, float scale,
@@ -514,15 +740,8 @@ void CruTacticalMap::fillIsoQuad(RenderSurface *surf, const Common::Rect32 &clip
 
 	// Tiny sub-pixel or 1px item: draw directly as a clipped 1-2px rect
 	if (maxX - minX <= 1 && maxY - minY <= 1) {
-		Common::Rect32 r(MAX(minX, clip.left), MAX(minY, clip.top),
-		                 MIN(maxX + 1, clip.right), MIN(maxY + 1, clip.bottom));
-		if (!r.isEmpty()) {
-			uint32 c = drawOutline ? outlineCol : fillCol;
-			if (blended && !drawOutline)
-				surf->fillBlended(c, r);
-			else
-				surf->fill32(c, r);
-		}
+		uint32 c = drawOutline ? outlineCol : fillCol;
+		fillClippedRect(surf, clip, c, minX, minY, maxX + 1, maxY + 1, blended && !drawOutline);
 		return;
 	}
 
@@ -578,9 +797,20 @@ void CruTacticalMap::drawPlayerArrow(RenderSurface *surf, const Common::Rect32 &
 	int d = (int)dir;
 	if (d < 0 || d > 15)
 		d = 0;
-	const float theta = (float)d * (2.0f * (float)M_PI / 16.0f);
-	const float fx = sinf(theta);
-	const float fy = -cosf(theta);
+	// Project Crusader's 16-way world direction through the exact same 45-degree 2:1
+	// isometric transform as worldToScreen() so the arrow aligns with Silencer's facing.
+	const float wdx = (float)Direction_XFactor((Direction)d);
+	const float wdy = (float)Direction_YFactor((Direction)d);
+	float fx = wdx - wdy;
+	float fy = (wdx + wdy) * 0.5f;
+	const float len = sqrtf(fx * fx + fy * fy);
+	if (len > 1e-4f) {
+		fx /= len;
+		fy /= len;
+	} else {
+		fx = 0.0f;
+		fy = -1.0f;
+	}
 	const float rx = -fy;
 	const float ry = fx;
 
@@ -602,10 +832,42 @@ void CruTacticalMap::drawPlayerArrow(RenderSurface *surf, const Common::Rect32 &
 	drawClippedLine(surf, clip, arrowGlow, rightX, rightY, px, py);
 	drawClippedLine(surf, clip, arrowCore, px, py, tipX, tipY);
 
-	Common::Rect32 centerDot(MAX(px - 1, clip.left), MAX(py - 1, clip.top),
-	                         MIN(px + 2, clip.right), MIN(py + 2, clip.bottom));
-	if (!centerDot.isEmpty())
-		surf->fill32(arrowCore, centerDot);
+	fillClippedRect(surf, clip, arrowCore, px - 1, py - 1, px + 2, py + 2);
+}
+
+static bool isCombatActivity(uint16 act) {
+	// Crusader combat / guard / attack / rolling-thunder activities (Actor::setActivityCru)
+	return act == 5 || act == 8 || act == 9 || act == 10 || act == 11 || act == 12 || act == 13;
+}
+
+static bool isHostileCrusaderActor(const Actor *actor, uint32 mapNum) {
+	if (!actor || actor == getMainActor())
+		return false;
+	if (actor->hasActorFlags(Actor::ACT_SURRENDERED))
+		return false;
+	if (actor->isInCombat())
+		return true;
+
+	// Rebel Base (Map 40 in No Remorse) NPCs are allies unless actively in combat
+	if (GAME_IS_REMORSE && mapNum == 40)
+		return false;
+
+	// Armed combatants and automated turret actors (Sentury, Gun Boy, Rail Boy, Pop Up Blaster)
+	if (actor->getActiveWeapon() != 0)
+		return true;
+	const uint32 sh = actor->getShape();
+	if (sh == 0x01CD || sh == 0x04C8 || sh == 0x05E6 || sh == 0x05BA)
+		return true;
+
+	// Combat current or alert/combat default activity
+	if (isCombatActivity(actor->getCurrentActivityNo()) ||
+	    isCombatActivity(actor->getDefaultActivity(0)) ||
+	    isCombatActivity(actor->getDefaultActivity(1)) ||
+	    isCombatActivity(actor->getDefaultActivity(2))) {
+		return true;
+	}
+
+	return false;
 }
 
 void CruTacticalMap::render(RenderSurface *surf, const RenderParams &params) {
@@ -676,7 +938,6 @@ void CruTacticalMap::render(RenderSurface *surf, const RenderParams &params) {
 	if (!controlled)
 		controlled = getMainActor();
 	const Point3 playerPt = controlled ? controlled->getLocation() : Point3(params.centerX, params.centerY, params.refZ);
-	const uint16 playerAlign = controlled ? controlled->getAlignment() : 0;
 	const int64 radarR2 = (int64)RADAR_SENSOR_RADIUS * (int64)RADAR_SENSOR_RADIUS;
 
 	_lowerFloors.clear();
@@ -691,6 +952,77 @@ void CruTacticalMap::render(RenderSurface *surf, const RenderParams &params) {
 	_friendlies.clear();
 
 	const int32 refZ = params.refZ;
+
+	GameData *gamedata = GameData::get_instance();
+	MainShapeArchive *mainShapes = gamedata ? gamedata->getMainShapes() : nullptr;
+
+	auto classifyGeometry = [&](const Point3 &pt, const ShapeInfo *si, int32 xd, int32 yd, int32 zd,
+	                            bool isBroken, bool allowSelectable) {
+		if (!si || si->is_editor())
+			return;
+
+		const int32 z0 = pt.z;
+		const int32 z1 = pt.z + zd;
+
+		// Exclude overhead roofs / upper ceilings above current floor
+		if (z0 >= refZ + 48)
+			return;
+		if (si->is_roof() && z0 >= refZ + 20)
+			return;
+
+		int32 x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+		if (!computeFootpadBounds(pt, si, xd, yd, zd, x0, y0, x1, y1))
+			return;
+
+		const int32 midX = (x0 + x1) / 2;
+		const int32 midY = (y0 + y1) / 2;
+
+		// Interactive selectable terminals / switches / doors
+		// (exclude loose pickups, corpses/loot containers, NPC shapes, and broken objects)
+		if (allowSelectable && (si->_flags & ShapeInfo::SI_CRU_SELECTABLE) && !isBroken &&
+		    z0 < refZ + 48 && z1 >= refZ - 16) {
+			const bool isExcludedSelectable = (si->_family == ShapeInfo::SF_CRUWEAPON ||
+			                                   si->_family == ShapeInfo::SF_CRUAMMO ||
+			                                   si->_family == ShapeInfo::SF_CRUBOMB ||
+			                                   si->_family == ShapeInfo::SF_CRUINVITEM ||
+			                                   si->_family == ShapeInfo::SF_CONTAINER ||
+			                                   si->_family == ShapeInfo::SF_MONSTEREGG ||
+			                                   (si->_flags & ShapeInfo::SI_CRU_NPC) != 0);
+			if (!isExcludedSelectable && (params.showFullMap || testFogWorld(fog, midX, midY))) {
+				_selectables.push_back({ midX, midY });
+			}
+		}
+
+		// Lower-level walkable/water geometry (dimmed for depth context; excludes non-LAND void slabs like shape 15)
+		if (z1 < refZ - 12) {
+			if (si->is_land() || si->is_sea()) {
+				addFloorQuadClipped(_lowerFloors, fog, params.showFullMap, x0, y0, x1, y1);
+			}
+			return;
+		}
+
+		// Current-floor classification
+		// Include Crusader South/East cutaway walls & room edges (sz==1 / zd==8 thin elongated solid strips)
+		const int32 wdx = x1 - x0;
+		const int32 wdy = y1 - y0;
+		const bool isCutawayWall = (si->is_solid() && zd >= 8 &&
+		                            ((wdx <= 32 && wdy >= 64) || (wdy <= 32 && wdx >= 64)));
+		if (si->is_damaging()) {
+			addFloorQuadClipped(_hazards, fog, params.showFullMap, x0, y0, x1, y1);
+		} else if (si->is_sea()) {
+			addFloorQuadClipped(_sea, fog, params.showFullMap, x0, y0, x1, y1);
+		} else if ((si->is_solid() && zd > 8) || isCutawayWall) {
+			if (!params.showFullMap && !isWallExplored(fog, x0, y0, x1, y1))
+				return;
+			const QuadItem q = { x0, y0, x1, y1 };
+			if (zd >= 28)
+				_tallWalls.push_back(q);
+			else
+				_lowWalls.push_back(q);
+		} else if (si->is_land()) {
+			addFloorQuadClipped(_floors, fog, params.showFullMap, x0, y0, x1, y1);
+		}
+	};
 
 	// 3. Collect and classify items in visible chunks
 	for (int32 cy = minCy; cy <= maxCy; ++cy) {
@@ -709,37 +1041,45 @@ void CruTacticalMap::render(RenderSurface *surf, const RenderParams &params) {
 				if (!si)
 					continue;
 
+				// Read-only expansion of unexpanded GlobEggs outside the fast area
+				// so distant explored rooms retain their walls/floors when panning the full map.
+				if (si->_family == ShapeInfo::SF_GLOBEGG && !item->hasFlags(Item::FLG_FASTAREA)) {
+					if (gamedata && mainShapes) {
+						const MapGlob *glob = gamedata->getGlob(item->getQuality());
+						if (glob) {
+							Point3 gpt = item->getLocation();
+							const int32 baseX = (gpt.x & ~0x3FF);
+							const int32 baseY = (gpt.y & ~0x3FF);
+							for (const GlobItem &gi : glob->getContents()) {
+								const ShapeInfo *gsi = mainShapes->getShapeInfo(gi.shape);
+								if (!gsi)
+									continue;
+								Point3 ipt(baseX + (gi.x << 2) + 2, baseY + (gi.y << 2) + 2, gpt.z + gi.z);
+								int32 xd = 0, yd = 0, zd = 0;
+								gsi->getFootpadWorld(xd, yd, zd, 0);
+								classifyGeometry(ipt, gsi, xd, yd, zd, false, false);
+							}
+						}
+					}
+					continue;
+				}
+
 				Point3 pt = item->getLocation();
 				int32 xd = 0, yd = 0, zd = 0;
 				item->getFootpadWorld(xd, yd, zd);
 
-				const int32 x0 = pt.x - xd;
-				const int32 y0 = pt.y - yd;
-				const int32 x1 = pt.x;
-				const int32 y1 = pt.y;
-				const int32 midX = (x0 + x1) / 2;
-				const int32 midY = (y0 + y1) / 2;
+				const int32 midX = pt.x - xd / 2;
+				const int32 midY = pt.y - yd / 2;
 				const int32 z0 = pt.z;
 				const int32 z1 = pt.z + zd;
 
-				// Fog-of-war visibility check:
-				// - Tall walls/closed doors use wall check so the facing side appears cleanly.
-				// - Floors/items/actors strictly require their center cell to be LOS-explored
-				//   so rooms behind closed doors or walls never bleed through!
-				const bool isWallLike = (si->is_solid() && zd > 8);
-				if (!params.showFullMap) {
-					bool vis = isWallLike
-						? isWallExplored(fog, x0, y0, x1, y1)
-						: testFogWorld(fog, midX, midY);
-					if (!vis)
-						continue;
-				}
-
 				// Teleporters / Elevators / Level Exits (check BEFORE editor/invisible skip)
 				if (si->_family == ShapeInfo::SF_TELEPORTEGG) {
-					const TeleportEgg *te = dynamic_cast<const TeleportEgg *>(item);
-					if (te && te->isTeleporter() && z0 < refZ + 56 && z1 >= refZ - 24) {
-						_teleporters.push_back({ midX, midY });
+					if (params.showFullMap || testFogWorld(fog, midX, midY)) {
+						const TeleportEgg *te = dynamic_cast<const TeleportEgg *>(item);
+						if (te && te->isTeleporter() && z0 < refZ + 56 && z1 >= refZ - 24) {
+							_teleporters.push_back({ midX, midY });
+						}
 					}
 					continue;
 				}
@@ -752,8 +1092,9 @@ void CruTacticalMap::render(RenderSurface *surf, const RenderParams &params) {
 				if (actor) {
 					if (params.showRadar && actor != controlled &&
 					    !actor->hasActorFlags(Actor::ACT_DEAD | Actor::ACT_FEIGNDEATH) &&
-					    z0 < refZ + 56 && z1 >= refZ - 32) {
-						const bool hostile = (actor->getEnemyAlignment() & playerAlign) != 0;
+					    z0 < refZ + 56 && z1 >= refZ - 32 &&
+					    (params.showFullMap || testFogWorld(fog, midX, midY))) {
+						const bool hostile = isHostileCrusaderActor(actor, mapNum);
 						if (hostile) {
 							const int64 dx = (int64)midX - playerPt.x;
 							const int64 dy = (int64)midY - playerPt.y;
@@ -766,53 +1107,7 @@ void CruTacticalMap::render(RenderSurface *surf, const RenderParams &params) {
 					continue;
 				}
 
-				// Exclude overhead roofs / upper ceilings above current floor
-				if (z0 >= refZ + 48)
-					continue;
-				if (si->is_roof() && z0 >= refZ + 20)
-					continue;
-
-				// Interactive selectable terminals / switches / doors
-				// (exclude loose pickups, corpses/loot containers, NPC shapes, and broken objects)
-				const bool isExcludedSelectable = (si->_family == ShapeInfo::SF_CRUWEAPON ||
-				                                   si->_family == ShapeInfo::SF_CRUAMMO ||
-				                                   si->_family == ShapeInfo::SF_CRUBOMB ||
-				                                   si->_family == ShapeInfo::SF_CRUINVITEM ||
-				                                   si->_family == ShapeInfo::SF_CONTAINER ||
-				                                   si->_family == ShapeInfo::SF_MONSTEREGG ||
-				                                   (si->_flags & ShapeInfo::SI_CRU_NPC) != 0 ||
-				                                   item->hasFlags(Item::FLG_BROKEN));
-				if ((si->_flags & ShapeInfo::SI_CRU_SELECTABLE) && !isExcludedSelectable &&
-				    z0 < refZ + 48 && z1 >= refZ - 16) {
-					_selectables.push_back({ midX, midY });
-				}
-
-				if (xd <= 0 || yd <= 0)
-					continue;
-
-				const QuadItem q = { x0, y0, x1, y1 };
-
-				// Lower-level geometry (dimmed for depth context)
-				if (z1 < refZ - 12) {
-					if (si->is_land() || si->is_sea() || (si->is_solid() && zd <= 12 && xd >= 32 && yd >= 32)) {
-						_lowerFloors.push_back(q);
-					}
-					continue;
-				}
-
-				// Current-floor classification
-				if (si->is_damaging()) {
-					_hazards.push_back(q);
-				} else if (si->is_sea()) {
-					_sea.push_back(q);
-				} else if (si->is_solid() && zd > 8) {
-					if (zd >= 28)
-						_tallWalls.push_back(q);
-					else
-						_lowWalls.push_back(q);
-				} else if (si->is_land() || (si->is_solid() && zd <= 8 && xd >= 32 && yd >= 32)) {
-					_floors.push_back(q);
-				}
+				classifyGeometry(pt, si, xd, yd, zd, item->hasFlags(Item::FLG_BROKEN), true);
 			}
 		}
 	}
@@ -871,10 +1166,7 @@ void CruTacticalMap::render(RenderSurface *surf, const RenderParams &params) {
 		int32 sx = 0, sy = 0;
 		worldToScreen(m.x, m.y, params.centerX, params.centerY, vpCx, vpCy, params.scale, sx, sy);
 		if (sx >= vp.left && sx < vp.right && sy >= vp.top && sy < vp.bottom) {
-			Common::Rect32 r(MAX(sx - selRad, vp.left), MAX(sy - selRad, vp.top),
-			                 MIN(sx + selRad + 1, vp.right), MIN(sy + selRad + 1, vp.bottom));
-			if (!r.isEmpty())
-				surf->fill32(selCol, r);
+			fillClippedRect(surf, vp, selCol, sx - selRad, sy - selRad, sx + selRad + 1, sy + selRad + 1);
 		}
 	}
 
@@ -890,10 +1182,7 @@ void CruTacticalMap::render(RenderSurface *surf, const RenderParams &params) {
 			drawClippedLine(surf, vp, tpOuter, sx + tpRad, sy, sx, sy + tpRad);
 			drawClippedLine(surf, vp, tpOuter, sx, sy + tpRad, sx - tpRad, sy);
 			drawClippedLine(surf, vp, tpOuter, sx - tpRad, sy, sx, sy - tpRad);
-			Common::Rect32 core(MAX(sx - 1, vp.left), MAX(sy - 1, vp.top),
-			                    MIN(sx + 2, vp.right), MIN(sy + 2, vp.bottom));
-			if (!core.isEmpty())
-				surf->fill32(tpInner, core);
+			fillClippedRect(surf, vp, tpInner, sx - 1, sy - 1, sx + 2, sy + 2);
 		}
 	}
 
@@ -905,10 +1194,7 @@ void CruTacticalMap::render(RenderSurface *surf, const RenderParams &params) {
 			int32 sx = 0, sy = 0;
 			worldToScreen(m.x, m.y, params.centerX, params.centerY, vpCx, vpCy, params.scale, sx, sy);
 			if (sx >= vp.left && sx < vp.right && sy >= vp.top && sy < vp.bottom) {
-				Common::Rect32 r(MAX(sx - npcRad, vp.left), MAX(sy - npcRad, vp.top),
-				                 MIN(sx + npcRad + 1, vp.right), MIN(sy + npcRad + 1, vp.bottom));
-				if (!r.isEmpty())
-					surf->fill32(friendlyCol, r);
+				fillClippedRect(surf, vp, friendlyCol, sx - npcRad, sy - npcRad, sx + npcRad + 1, sy + npcRad + 1);
 			}
 		}
 
@@ -923,10 +1209,7 @@ void CruTacticalMap::render(RenderSurface *surf, const RenderParams &params) {
 				drawClippedLine(surf, vp, enemyCol, sx + enRad, sy, sx, sy + enRad);
 				drawClippedLine(surf, vp, enemyCol, sx, sy + enRad, sx - enRad, sy);
 				drawClippedLine(surf, vp, enemyCol, sx - enRad, sy, sx, sy - enRad);
-				Common::Rect32 core(MAX(sx - 1, vp.left), MAX(sy - 1, vp.top),
-				                    MIN(sx + 2, vp.right), MIN(sy + 2, vp.bottom));
-				if (!core.isEmpty())
-					surf->fill32(enemyCore, core);
+				fillClippedRect(surf, vp, enemyCore, sx - 1, sy - 1, sx + 2, sy + 2);
 			}
 		}
 	}

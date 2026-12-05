@@ -266,8 +266,28 @@ bool ComputerGump::nextChar() {
 		delete _renderedLines[_curDisplayLine];
 	}
 	_renderedLines[_curDisplayLine] = rendered;
+	_renderedStrings[_curDisplayLine] = display;
 
 	return true;
+}
+
+void ComputerGump::RenderSurfaceChanged() {
+	ModalGump::RenderSurfaceChanged();
+	setRelativePosition(CENTER);
+
+	Font *font = FontManager::get_instance()->getGameFont(COMPUTER_FONT, true, true);
+	_highResText = _utf8 && font && font->isHighRes();
+
+	if (!font)
+		return;
+
+	for (int i = 0; i < ARRAYSIZE(_renderedLines); i++) {
+		if (_renderedLines[i] != nullptr) {
+			delete _renderedLines[i];
+			unsigned int remaining;
+			_renderedLines[i] = font->renderText(_renderedStrings[i], remaining);
+		}
+	}
 }
 
 
@@ -323,6 +343,7 @@ void ComputerGump::nextScreen() {
 			delete _renderedLines[i];
 			_renderedLines[i] = nullptr;
 		}
+		_renderedStrings[i].clear();
 	}
 
 	if (_curTextLine >= _textLines.size())

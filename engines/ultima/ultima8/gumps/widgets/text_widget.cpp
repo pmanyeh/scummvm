@@ -62,6 +62,24 @@ void TextWidget::InitGump(Gump *newparent, bool take_focus) {
 	setupNextText();
 }
 
+void TextWidget::RenderSurfaceChanged() {
+	Gump::RenderSurfaceChanged();
+
+	delete _cachedText;
+	_cachedText = nullptr;
+
+	if (_currentEnd > _currentStart && _currentStart < _text.size()) {
+		Font *font = getFont();
+		if (font) {
+			unsigned int remaining;
+			font->getTextSize(_text.substr(_currentStart, _currentEnd - _currentStart),
+			                  _tx, _ty, remaining,
+			                  textTargetWidth(), textTargetHeight(), _textAlign, true, _doPaging);
+			setTextDims(font);
+		}
+	}
+}
+
 int TextWidget::getVlead() {
 	renderText();
 	assert(_cachedText);

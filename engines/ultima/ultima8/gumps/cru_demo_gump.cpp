@@ -68,6 +68,7 @@ CruDemoGump::~CruDemoGump() {
 
 void CruDemoGump::InitGump(Gump *newparent, bool take_focus) {
 	ModalGump::InitGump(newparent, take_focus);
+	setRelativePosition(CENTER);
 
 	Mouse::get_instance()->pushMouseCursor(Mouse::MOUSE_NONE);
 

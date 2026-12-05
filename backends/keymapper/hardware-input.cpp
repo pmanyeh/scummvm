@@ -337,7 +337,8 @@ HardwareInput KeyboardHardwareInputSet::findHardwareInput(const String &id) cons
 	}
 
 	const KeyState keystate = KeyState(key->keycode, 0, modifierFlags);
-	return HardwareInput::createKeyboard(id, keystate, fullKeyDesc + _(key->desc));
+	Common::U32String keyName = (key->keycode == KEYCODE_HOME) ? Common::U32String("Home") : _(key->desc);
+	return HardwareInput::createKeyboard(id, keystate, fullKeyDesc + keyName);
 }
 
 HardwareInput KeyboardHardwareInputSet::findHardwareInput(const Event &event) const {
@@ -371,7 +372,8 @@ HardwareInput KeyboardHardwareInputSet::findHardwareInput(const Event &event) co
 		}
 
 		const KeyState keystate = KeyState(key->keycode, 0, modifierFlags);
-		return HardwareInput::createKeyboard(id + key->hwId, keystate, fullKeyDesc + _(key->desc));
+		Common::U32String keyName = (key->keycode == KEYCODE_HOME) ? Common::U32String("Home") : _(key->desc);
+		return HardwareInput::createKeyboard(id + key->hwId, keystate, fullKeyDesc + keyName);
 	}
 	default:
 		return HardwareInput();

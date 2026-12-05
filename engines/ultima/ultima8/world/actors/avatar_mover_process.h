@@ -68,6 +68,10 @@ public:
 	virtual bool onActionDown(KeybindingAction action);
 	virtual bool onActionUp(KeybindingAction action);
 
+	virtual bool isRunLocked() const {
+		return false;
+	}
+
 	enum MovementFlags {
 		MOVE_MOUSE_DIRECTION = 0x001,
 		MOVE_RUN  = 0x0002,
