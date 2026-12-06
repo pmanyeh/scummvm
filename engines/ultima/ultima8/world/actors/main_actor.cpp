@@ -1014,6 +1014,12 @@ void MainActor::useInventoryItem(Item *item) {
 		// Do nothing for Credits
 		return;
 	}
+	if (shapenum == 0x4d4 && GAME_IS_REMORSE && getMapNum() > 30) {
+		// Original No Remorse DATALINK Usecode calls I_hideStatusGump() before checking
+		// if (getMap() > 30) return; — skipping I_showStatusGump() and permanently
+		// removing the bottom HUD in the Rebel Base (map 40). Skip invoking it there.
+		return;
+	}
 	item->callUsecodeEvent_use();
 
 	// 0x4d4 = datalink, 0x52d = scanner, 0x52e = ionic,

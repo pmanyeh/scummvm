@@ -47,6 +47,8 @@
 #include "ultima/ultima8/gumps/menu_gump.h"
 #include "ultima/ultima8/gumps/message_box_gump.h"
 #include "ultima/ultima8/gumps/minimap_gump.h"
+#include "ultima/ultima8/gumps/cru_pickup_area_gump.h"
+#include "ultima/ultima8/gumps/cru_status_gump.h"
 #include "ultima/ultima8/gumps/cru_tactical_map_gump.h"
 #include "ultima/ultima8/gumps/quick_bar_gump.h"
 #include "ultima/ultima8/gumps/shape_viewer_gump.h"
@@ -140,8 +142,12 @@ Ultima8Engine::Ultima8Engine(OSystem *syst, const Ultima::UltimaGameDescription 
 																							 _tacticalMapEnabled(false), _tacticalMapRadar(true), _tacticalMapReveal(false), _hudMinimapVisible(true),
 																							 _mapOrDatalinkHeld(false), _mapOrDatalinkTriggeredHold(false), _mapOrDatalinkDownMs(0),
 																							 _pendingScreenChange(false), _pendingScreenChangeMs(0), _lastOverlayW(0), _lastOverlayH(0),
+																							 _gamepadCursorMode(false), _gamepadWasConnected(false), _wasInNonMapModal(false),
+																							 _cursorHiddenAnchorX(0), _cursorHiddenAnchorY(0), _cursorHideGraceUntilMs(0),
 																							 _priorFrameCounterTime(0) {
 	_instance = this;
+	memset(_joyAxisLastPos, 0, sizeof(_joyAxisLastPos));
+	memset(_joyAxisMouseBaseline, 0, sizeof(_joyAxisMouseBaseline));
 	_tacticalMap = new CruTacticalMap();
 }
 
@@ -420,15 +426,56 @@ void Ultima8Engine::pauseEngineIntern(bool pause) {
 
 	// Always restore Keymapper and cursor visibility when ScummVM's own GUI dialogs pause the engine
 	if (pause) {
-		if (_eventMan && _eventMan->getKeymapper())
-			_eventMan->getKeymapper()->setEnabled(true);
+		if (_eventMan) {
+			_eventMan->resetVirtualMouse();
+			if (_eventMan->getKeymapper())
+				_eventMan->getKeymapper()->setEnabled(true);
+		}
 		if (_mouse)
 			_mouse->setHiddenForGamepad(false);
 	}
 
-	// Re-disable OS IME text input when returning to gameplay from GUI dialogs
-	if (!pause)
+	// Re-disable OS IME text input and restore gamepad cursor hiding when returning to gameplay
+	if (!pause) {
+		if (_eventMan)
+			_eventMan->resetVirtualMouse();
 		g_system->setFeatureState(OSystem::kFeatureVirtualKeyboard, false);
+		if (GAME_IS_CRUSADER && !_wasInNonMapModal &&
+		    (_gamepadCursorMode || (g_system && g_system->hasFeature(OSystem::kFeatureJoystickDeadzone)))) {
+			if (g_system && g_system->hasFeature(OSystem::kFeatureJoystickDeadzone))
+				_gamepadWasConnected = true;
+			enterGamepadCursorMode(true);
+		}
+	}
+}
+
+int Ultima8Engine::mapJoyAxisSlot(int axis) {
+	if (axis >= 0 && axis < 8)
+		return axis;
+	if (axis >= 100 && axis < 104)
+		return 8 + (axis - 100);
+	return -1;
+}
+
+void Ultima8Engine::enterGamepadCursorMode(bool withGrace) {
+	if (!GAME_IS_CRUSADER)
+		return;
+	_gamepadCursorMode = true;
+	if (_eventMan)
+		_eventMan->resetVirtualMouse();
+	if (_mouse) {
+		_mouse->getMouseCoords(_cursorHiddenAnchorX, _cursorHiddenAnchorY);
+		_mouse->setHiddenForGamepad(true);
+	}
+	if (withGrace && g_system)
+		_cursorHideGraceUntilMs = g_system->getMillis() + 120;
+}
+
+void Ultima8Engine::exitGamepadCursorMode() {
+	_gamepadCursorMode = false;
+	memcpy(_joyAxisMouseBaseline, _joyAxisLastPos, sizeof(_joyAxisMouseBaseline));
+	if (_mouse)
+		_mouse->setHiddenForGamepad(false);
 }
 
 bool Ultima8Engine::hasFeature(EngineFeature f) const {
@@ -717,13 +764,32 @@ Common::Error Ultima8Engine::runGame() {
 				curModal = _desktopGump->FindGump<ModalGump>();
 			CruTacticalMapGump *tmap = dynamic_cast<CruTacticalMapGump *>(curModal);
 			bool tacticalMapActive = (tmap && !tmap->IsClosing());
+			bool nonMapModal = (curModal != nullptr && !tacticalMapActive);
 			Common::Keymapper *km = _eventMan->getKeymapper();
 			km->setEnabled(!tacticalMapActive);
 			if (!tacticalMapActive) {
 				km->setEnabledKeymapType(
 					curModal ? Common::Keymap::kKeymapTypeGui : Common::Keymap::kKeymapTypeGame);
-				if (curModal && _mouse)
-					_mouse->setHiddenForGamepad(false);
+			}
+			if (GAME_IS_CRUSADER) {
+				const bool joyConnected = g_system && g_system->hasFeature(OSystem::kFeatureJoystickDeadzone);
+				if (joyConnected && !_gamepadWasConnected) {
+					_gamepadWasConnected = true;
+					if (nonMapModal)
+						_gamepadCursorMode = true;
+					else
+						enterGamepadCursorMode(true);
+				} else if (!joyConnected) {
+					_gamepadWasConnected = false;
+				}
+
+				if (nonMapModal) {
+					if (_mouse)
+						_mouse->setHiddenForGamepad(false);
+				} else if (_wasInNonMapModal && _gamepadCursorMode) {
+					enterGamepadCursorMode(true);
+				}
+				_wasInNonMapModal = nonMapModal;
 			}
 		}
 
@@ -1230,12 +1296,21 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 		break;
 
 	case Common::EVENT_MOUSEMOVE: {
-		int32 prevX = 0, prevY = 0;
-		_mouse->getMouseCoords(prevX, prevY);
-		if (event.mouse.x != prevX || event.mouse.y != prevY)
-			_mouse->setHiddenForGamepad(false);
+		if (_mouse->isHiddenForGamepad()) {
+			if (g_system && g_system->getMillis() < _cursorHideGraceUntilMs) {
+				// Absorb stale queued warpMouse events right after returning from GUI/modal
+				_cursorHiddenAnchorX = event.mouse.x;
+				_cursorHiddenAnchorY = event.mouse.y;
+			} else {
+				int32 dx = event.mouse.x - _cursorHiddenAnchorX;
+				int32 dy = event.mouse.y - _cursorHiddenAnchorY;
+				if (dx * dx + dy * dy >= 16) {
+					exitGamepadCursorMode();
+				}
+			}
+		}
 		_mouse->setMouseCoords(event.mouse.x, event.mouse.y);
-		if (!modal && _avatarMoverProcess)
+		if (!modal && _avatarMoverProcess && !_mouse->isHiddenForGamepad())
 			_avatarMoverProcess->onMouseMove();
 		break;
 	}
@@ -1243,7 +1318,7 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 	case Common::EVENT_LBUTTONDOWN:
 	case Common::EVENT_MBUTTONDOWN:
 	case Common::EVENT_RBUTTONDOWN: {
-		_mouse->setHiddenForGamepad(false);
+		exitGamepadCursorMode();
 		Mouse::MouseButton button = Mouse::BUTTON_LEFT;
 		if (event.type == Common::EVENT_RBUTTONDOWN)
 			button = Mouse::BUTTON_RIGHT;
@@ -1271,7 +1346,7 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 
 	case Common::EVENT_WHEELUP:
 	case Common::EVENT_WHEELDOWN:
-		_mouse->setHiddenForGamepad(false);
+		exitGamepadCursorMode();
 		if (modal) {
 			CruTacticalMapGump *tmapGump = dynamic_cast<CruTacticalMapGump *>(modal);
 			if (tmapGump)
@@ -1287,10 +1362,25 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 		}
 		break;
 
-	case Common::EVENT_JOYAXIS_MOTION:
-		if (GAME_IS_CRUSADER && ABS(event.joystick.position) > 6000 &&
-		    (!modal || dynamic_cast<CruTacticalMapGump *>(modal))) {
-			_mouse->setHiddenForGamepad(true);
+	case Common::EVENT_JOYAXIS_MOTION: {
+		int axisSlot = mapJoyAxisSlot(event.joystick.axis);
+		if (axisSlot >= 0)
+			_joyAxisLastPos[axisSlot] = event.joystick.position;
+		if (GAME_IS_CRUSADER) {
+			const bool canHideCursor = (!modal || tacticalMapActive);
+			if (!_gamepadWasConnected) {
+				_gamepadWasConnected = true;
+				if (canHideCursor)
+					enterGamepadCursorMode(true);
+				else
+					_gamepadCursorMode = true;
+			} else if (!_gamepadCursorMode && canHideCursor && axisSlot >= 0) {
+				// Only re-hide on intentional stick deflection well past resting drift
+				int32 pos = event.joystick.position;
+				int32 delta = ABS(pos - (int32)_joyAxisMouseBaseline[axisSlot]);
+				if (ABS(pos) > 16000 && delta > 8000)
+					enterGamepadCursorMode(false);
+			}
 		}
 		if (modal) {
 			CruTacticalMapGump *tmapGump = dynamic_cast<CruTacticalMapGump *>(modal);
@@ -1300,10 +1390,15 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 			_avatarMoverProcess->onJoyAxis(event.joystick.axis, event.joystick.position);
 		}
 		break;
+	}
 
 	case Common::EVENT_JOYBUTTON_DOWN:
-		if (GAME_IS_CRUSADER && (!modal || dynamic_cast<CruTacticalMapGump *>(modal))) {
-			_mouse->setHiddenForGamepad(true);
+		if (GAME_IS_CRUSADER) {
+			_gamepadWasConnected = true;
+			if (!modal || tacticalMapActive)
+				enterGamepadCursorMode(false);
+			else
+				_gamepadCursorMode = true;
 		}
 		if (modal) {
 			CruTacticalMapGump *tmapGump = dynamic_cast<CruTacticalMapGump *>(modal);
@@ -1813,8 +1908,17 @@ Common::Error Ultima8Engine::loadGameState(int slot) {
 	Common::Error result = Engine::loadGameState(slot);
 	if (result.getCode() == Common::kNoError) {
 		ConfMan.setInt("lastSave", slot);
-		if (GAME_IS_CRUSADER && _tacticalMap)
-			_tacticalMap->loadSidecar(_targetName, slot);
+		if (GAME_IS_CRUSADER) {
+			if (_tacticalMap)
+				_tacticalMap->loadSidecar(_targetName, slot);
+			// Auto-heal saves affected by the original Remorse Rebel Base DATALINK bug
+			// where I_hideStatusGump() was called without a matching I_showStatusGump().
+			if (!CruStatusGump::get_instance() && CruPickupAreaGump::get_instance() &&
+			    !isAvatarInStasis() && !isCruStasis() && getControlledActor() == getMainActor()) {
+				CruStatusGump *status = new CruStatusGump(true);
+				status->InitGump(nullptr, false);
+			}
+		}
 	} else {
 		ConfMan.setInt("lastSave", -1);
 	}

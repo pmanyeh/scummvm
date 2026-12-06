@@ -78,6 +78,7 @@ public:
 
 	Common::Keymapper *getKeymapper() override { return _keymapper; }
 	Common::Keymap *getGlobalKeymap() override;
+	void resetVirtualMouse() override;
 };
 
 #endif

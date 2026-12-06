@@ -156,6 +156,14 @@ private:
 	uint32 _pendingScreenChangeMs;
 	int _lastOverlayW;
 	int _lastOverlayH;
+	bool _gamepadCursorMode;     //!< Crusader: true while cursor is hidden for gamepad input
+	bool _gamepadWasConnected;   //!< Crusader: tracks gamepad presence to auto-hide on connect
+	bool _wasInNonMapModal;      //!< Crusader: tracks non-map modal transitions for cursor re-hide
+	int32 _cursorHiddenAnchorX;  //!< Mouse X when cursor was hidden (filters jitter / warpMouse)
+	int32 _cursorHiddenAnchorY;  //!< Mouse Y when cursor was hidden
+	uint32 _cursorHideGraceUntilMs; //!< Ignore stale queued warpMouse moves right after hiding
+	int16 _joyAxisLastPos[16];      //!< Last seen joystick axis values (0..7 raw, 8..11 analog move)
+	int16 _joyAxisMouseBaseline[16]; //!< Axis snapshot when mouse became visible (drift immunity)
 	bool _frameSkip;         //!< Set to true to enable frame skipping (default false)
 	bool _frameLimit;        //!< Set to true to enable frame limiting (default true)
 	bool _interpolate;       //!< Set to true to enable interpolation (default true)
@@ -186,6 +194,11 @@ private:
 
 	//! Rebuild HD text layer (and Crusader widescreen aspect if needed) after window resize / fullscreen
 	void refreshVideoModeForScreenChange();
+
+	//! Crusader gamepad cursor hide/show state machine (drift-immune)
+	void enterGamepadCursorMode(bool withGrace);
+	void exitGamepadCursorMode();
+	static int mapJoyAxisSlot(int axis);
 
 	//! write savegame info (time, ..., game-specifics)
 	void writeSaveInfo(Common::WriteStream *ws);

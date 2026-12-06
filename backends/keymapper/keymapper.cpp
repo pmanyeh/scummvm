@@ -141,8 +141,10 @@ void Keymapper::cleanupGameKeymaps() {
 
 void Keymapper::setGameKeymapState(const String &id, bool enable) {
 	Keymap *keymap = getKeymap(id);
-	if (keymap) {
+	if (keymap && keymap->isEnabled() != enable) {
 		keymap->setEnabled(enable);
+		if (_eventMan)
+			_eventMan->resetVirtualMouse();
 	}
 }
 
@@ -172,7 +174,19 @@ void Keymapper::reloadAllMappings() {
 
 void Keymapper::setEnabledKeymapType(Keymap::KeymapType type) {
 	assert(type == Keymap::kKeymapTypeGui || type == Keymap::kKeymapTypeGame);
-	_enabledKeymapType = type;
+	if (_enabledKeymapType != type) {
+		_enabledKeymapType = type;
+		if (_eventMan)
+			_eventMan->resetVirtualMouse();
+	}
+}
+
+void Keymapper::setEnabled(bool enabled) {
+	if (_enabled != enabled) {
+		_enabled = enabled;
+		if (_eventMan)
+			_eventMan->resetVirtualMouse();
+	}
 }
 
 bool Keymapper::mapEvent(const Event &ev, List<Event> &mappedEvents) {

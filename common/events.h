@@ -566,6 +566,8 @@ public:
 	virtual Keymapper *getKeymapper() = 0;
 	/** Return the global @ref Keymap object. */
 	virtual Keymap *getGlobalKeymap() = 0;
+	/** Reset VirtualMouse axis/velocity state (e.g. across keymap switches). */
+	virtual void resetVirtualMouse() {}
 
 	enum {
 		/**

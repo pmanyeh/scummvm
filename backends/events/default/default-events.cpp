@@ -401,4 +401,9 @@ Common::Keymap *DefaultEventManager::getGlobalKeymap() {
 	return globalKeymap;
 }
 
+void DefaultEventManager::resetVirtualMouse() {
+	if (_virtualMouse)
+		_virtualMouse->reset();
+}
+
 #endif // !defined(DISABLE_DEFAULT_EVENTMANAGER)

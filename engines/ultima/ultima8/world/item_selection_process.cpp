@@ -85,6 +85,21 @@ static int64 _itemDistSqXY(const Item *item, int32 ax, int32 ay) {
 	return dx * dx + dy * dy;
 }
 
+static bool _isPickupItem(const Item *item) {
+	if (!item || item->hasFlags(Item::FLG_HANGING))
+		return false;
+
+	const ShapeInfo *info = item->getShapeInfo();
+	if ((info && (info->_flags & ShapeInfo::SI_CRU_SELECTABLE)) ||
+		dynamic_cast<const Actor *>(item))
+		return false;
+
+	uint16 family = item->getFamily();
+	return (item->getShape() == 0x4ed || family == ShapeInfo::SF_CRUWEAPON ||
+			family == ShapeInfo::SF_CRUAMMO || family == ShapeInfo::SF_CRUBOMB ||
+			family == ShapeInfo::SF_CRUINVITEM);
+}
+
 static void _useInteractItem(Item *item, MainActor *actor) {
 	if (!item)
 		return;
@@ -228,11 +243,14 @@ bool ItemSelectionProcess::smartUseItem() {
 	int32 ay = pt.y;
 	int32 az = mainactor->getZ();
 
-	// 1. Prefer the exact interactive item directly under the mouse cursor (if in range)
+	// 1. Prefer the exact interactive item directly under a visible mouse cursor (if in range).
+	// Ignore the mouse cursor while it is hidden for gamepad play so an invisible parked
+	// cursor never hijacks gamepad A interactions.
 	int32 mx = 0, my = 0;
 	bool hasCursor = false;
-	if (Mouse::get_instance()) {
-		Mouse::get_instance()->getMouseCoords(mx, my);
+	Mouse *mouse = Mouse::get_instance();
+	if (mouse && !mouse->isHiddenForGamepad()) {
+		mouse->getMouseCoords(mx, my);
 		hasCursor = true;
 		Gump *desktop = engine->getDesktopGump();
 		if (desktop) {
@@ -301,15 +319,43 @@ bool ItemSelectionProcess::smartUseItem() {
 		}
 	}
 
-	// 2b. Otherwise pick the candidate closest to Silencer
+	// 2b. Otherwise sort candidates nearest-first. Try loose pickups (keycards, weapons,
+	// ammo, credits, items) BEFORE permanent fixtures (terminals, switches, crates) so a
+	// keycard/item sitting on or beside a console is never shadowed on gamepad. If a pickup
+	// cannot be taken (e.g. duplicate weapon or full ammo), fall through to the next candidate.
 	if (!chosen) {
-		int64 bestDistSq = -1;
+		Common::sort(candidates.begin(), candidates.end(), [ax, ay](const Item *a, const Item *b) {
+			int64 da = _itemDistSqXY(a, ax, ay);
+			int64 db = _itemDistSqXY(b, ax, ay);
+			if (da != db)
+				return da < db;
+			return a->getObjId() < b->getObjId();
+		});
+
 		for (Item *cand : candidates) {
-			int64 d = _itemDistSqXY(cand, ax, ay);
-			if (!chosen || d < bestDistSq || (d == bestDistSq && cand->getObjId() < chosen->getObjId())) {
-				bestDistSq = d;
-				chosen = cand;
+			if (!_isPickupItem(cand))
+				continue;
+			ObjId candId = cand->getObjId();
+			int16 added = mainactor->addItemCru(cand, true);
+			Item *after = getItem(candId);
+			if (added != 0 || !after || after->getParent() == mainactor->getObjId()) {
+				clearSelection();
+				return true;
 			}
+		}
+
+		for (Item *cand : candidates) {
+			if (!_isPickupItem(cand)) {
+				chosen = cand;
+				break;
+			}
+		}
+
+		if (!chosen) {
+			// Only full/duplicate pickups were in range; nothing actionable
+			_playSelectFailedSFX();
+			clearSelection();
+			return false;
 		}
 	}
 

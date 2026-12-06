@@ -202,9 +202,8 @@ bool CruTacticalMapHudGump::shouldRender() const {
 	Ultima8Engine *engine = Ultima8Engine::get_instance();
 	if (!engine || !GAME_IS_CRUSADER || !engine->isTacticalMap() || !engine->isHudMinimapVisible())
 		return false;
-	if (!CruStatusGump::get_instance())
-		return false;
-	if (engine->isAvatarInStasis() || engine->isCruStasis())
+	CruStatusGump *status = CruStatusGump::get_instance();
+	if (!status || status->IsHidden())
 		return false;
 	Gump *desktop = engine->getDesktopGump();
 	if (desktop && desktop->FindGump<ModalGump>())
@@ -235,7 +234,8 @@ void CruTacticalMapHudGump::run() {
 	}
 
 	// Continuously record explored fog-of-war during normal play (even when HUD is hidden)
-	if (CruStatusGump::get_instance() && !engine->isAvatarInStasis() && !engine->isCruStasis()) {
+	CruStatusGump *status = CruStatusGump::get_instance();
+	if (status && !status->IsHidden()) {
 		CruTacticalMap *tmap = CruTacticalMap::get_instance();
 		if (tmap)
 			tmap->updateFromPlayer();

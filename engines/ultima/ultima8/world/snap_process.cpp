@@ -49,10 +49,13 @@ void SnapProcess::run() {
 	bool snap_to_player = ConfMan.getBool("camera_on_player");
 	bool in_stasis = Ultima8Engine::get_instance()->isAvatarInStasis();
 
-	// For cut scenes and remote cameras (when in stasis),
-	// we should snap to the right egg - not to the player.
-	// Snapping to player resumes once stasis is done.
-	if (snap_to_player && !in_stasis) {
+	if (snap_to_player) {
+		// While in stasis (bomb placement, healing pods, cutscenes, remote cameras),
+		// keep the current camera untouched so short animations stay smoothly on the
+		// player without jumping to a snap egg, while scripted cameras remain in control.
+		if (in_stasis)
+			return;
+
 		const Actor *controlled = getControlledActor();
 		if (controlled) {
 			Point3 pt = controlled->getCentre();

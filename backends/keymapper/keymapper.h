@@ -122,7 +122,7 @@ public:
 	/**
 	 * Enable/disable the keymapper
 	 */
-	void setEnabled(bool enabled) { _enabled = enabled; }
+	void setEnabled(bool enabled);
 
 	/**
 	 * Return the keymapper's enabled state
