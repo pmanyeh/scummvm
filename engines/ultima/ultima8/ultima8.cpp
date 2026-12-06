@@ -764,10 +764,13 @@ Common::Error Ultima8Engine::runGame() {
 				curModal = _desktopGump->FindGump<ModalGump>();
 			CruTacticalMapGump *tmap = dynamic_cast<CruTacticalMapGump *>(curModal);
 			bool tacticalMapActive = (tmap && !tmap->IsClosing());
-			bool nonMapModal = (curModal != nullptr && !tacticalMapActive);
+			KeypadGump *kpad = (_uiDpadNav ? dynamic_cast<KeypadGump *>(curModal) : nullptr);
+			bool keypadGamepadActive = (kpad && !kpad->IsClosing());
+			bool rawGamepadModal = (tacticalMapActive || keypadGamepadActive);
+			bool nonMapModal = (curModal != nullptr && !rawGamepadModal);
 			Common::Keymapper *km = _eventMan->getKeymapper();
-			km->setEnabled(!tacticalMapActive);
-			if (!tacticalMapActive) {
+			km->setEnabled(!rawGamepadModal);
+			if (!rawGamepadModal) {
 				km->setEnabledKeymapType(
 					curModal ? Common::Keymap::kKeymapTypeGui : Common::Keymap::kKeymapTypeGame);
 			}
@@ -1257,8 +1260,11 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 	Common::Keymapper *const keymapper = _eventMan->getKeymapper();
 	CruTacticalMapGump *activeTmap = dynamic_cast<CruTacticalMapGump *>(modal);
 	bool tacticalMapActive = (activeTmap && !activeTmap->IsClosing());
-	keymapper->setEnabled(!tacticalMapActive);
-	if (!tacticalMapActive) {
+	KeypadGump *activeKeypad = (_uiDpadNav ? dynamic_cast<KeypadGump *>(modal) : nullptr);
+	bool keypadGamepadActive = (activeKeypad && !activeKeypad->IsClosing());
+	bool rawGamepadModal = (tacticalMapActive || keypadGamepadActive);
+	keymapper->setEnabled(!rawGamepadModal);
+	if (!rawGamepadModal) {
 		keymapper->setEnabledKeymapType(modal ? Common::Keymap::kKeymapTypeGui : Common::Keymap::kKeymapTypeGame);
 	}
 
@@ -1367,7 +1373,7 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 		if (axisSlot >= 0)
 			_joyAxisLastPos[axisSlot] = event.joystick.position;
 		if (GAME_IS_CRUSADER) {
-			const bool canHideCursor = (!modal || tacticalMapActive);
+			const bool canHideCursor = (!modal || rawGamepadModal);
 			if (!_gamepadWasConnected) {
 				_gamepadWasConnected = true;
 				if (canHideCursor)
@@ -1383,9 +1389,10 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 			}
 		}
 		if (modal) {
-			CruTacticalMapGump *tmapGump = dynamic_cast<CruTacticalMapGump *>(modal);
-			if (tmapGump)
-				tmapGump->onJoyAxis(event.joystick.axis, event.joystick.position);
+			if (tacticalMapActive)
+				activeTmap->onJoyAxis(event.joystick.axis, event.joystick.position);
+			else if (keypadGamepadActive)
+				activeKeypad->onJoyAxis(event.joystick.axis, event.joystick.position);
 		} else if (_modernControls && _avatarMoverProcess) {
 			_avatarMoverProcess->onJoyAxis(event.joystick.axis, event.joystick.position);
 		}
@@ -1395,25 +1402,28 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 	case Common::EVENT_JOYBUTTON_DOWN:
 		if (GAME_IS_CRUSADER) {
 			_gamepadWasConnected = true;
-			if (!modal || tacticalMapActive)
+			if (!modal || rawGamepadModal)
 				enterGamepadCursorMode(false);
 			else
 				_gamepadCursorMode = true;
 		}
 		if (modal) {
-			CruTacticalMapGump *tmapGump = dynamic_cast<CruTacticalMapGump *>(modal);
-			if (tmapGump) {
+			if (tacticalMapActive) {
 				if (event.joystick.button == Common::JOYSTICK_BUTTON_A) {
 					// If the cursor is hovering a panel button, A clicks it; otherwise center on player
 					int32 mx = 0, my = 0;
 					_mouse->getMouseCoords(mx, my);
-					Gump *hit = tmapGump->FindGump(mx, my);
-					if (hit && hit != tmapGump) {
+					Gump *hit = activeTmap->FindGump(mx, my);
+					if (hit && hit != activeTmap) {
 						_mouse->buttonDown(Mouse::BUTTON_LEFT);
 						break;
 					}
 				}
-				if (tmapGump->onJoyButtonDown(event.joystick.button))
+				if (activeTmap->onJoyButtonDown(event.joystick.button))
+					break;
+			}
+			if (keypadGamepadActive) {
+				if (activeKeypad->onJoyButtonDown(event.joystick.button))
 					break;
 			}
 			// Fallback when ScummVM's GUI keymap wasn't initialized (e.g. direct CLI launch):
@@ -1472,8 +1482,9 @@ void Ultima8Engine::handleEvent(const Common::Event &windowEvent) {
 
 	case Common::EVENT_JOYBUTTON_UP:
 		if (modal) {
-			CruTacticalMapGump *tmapGump = dynamic_cast<CruTacticalMapGump *>(modal);
-			if (tmapGump && tmapGump->onJoyButtonUp(event.joystick.button))
+			if (tacticalMapActive && activeTmap->onJoyButtonUp(event.joystick.button))
+				break;
+			if (keypadGamepadActive)
 				break;
 			if (event.joystick.button == Common::JOYSTICK_BUTTON_A) {
 				_mouse->buttonUp(Mouse::BUTTON_LEFT);

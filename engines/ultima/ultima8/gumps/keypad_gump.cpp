@@ -27,6 +27,8 @@
 #include "ultima/ultima8/gumps/keypad_gump.h"
 #include "ultima/ultima8/games/game_data.h"
 #include "ultima/ultima8/gfx/gump_shape_archive.h"
+#include "ultima/ultima8/gfx/render_surface.h"
+#include "ultima/ultima8/gfx/texture.h"
 #include "ultima/ultima8/kernel/kernel.h"
 #include "ultima/ultima8/kernel/mouse.h"
 #include "ultima/ultima8/gumps/widgets/button_widget.h"
@@ -50,7 +52,9 @@ static const uint16 SFXNO_DEL = 0x3a;
 
 
 KeypadGump::KeypadGump(int targetValue, uint16 ucnotifypid): ModalGump(0, 0, 5, 5),
-		_focusIdx(-1), _value(0), _targetValue(targetValue), _ucNotifyPid(ucnotifypid) {
+		_focusIdx(-1), _joyX(0), _joyY(0), _stickDirX(0), _stickDirY(0),
+		_stickNextRepeatMs(0), _pressFlashUntilMs(0),
+		_value(0), _targetValue(targetValue), _ucNotifyPid(ucnotifypid) {
 	Mouse *mouse = Mouse::get_instance();
 	mouse->pushMouseCursor(Mouse::MOUSE_HAND);
 	for (int i = 0; i < 12; i++) {
@@ -85,27 +89,205 @@ void KeypadGump::InitGump(Gump *newparent, bool take_focus) {
 	}
 	// Default result is 0xff
 	SetResult(0xff);
+
+	// Highlight key '1' immediately when gamepad / D-pad navigation is enabled and a gamepad is active
+	Ultima8Engine *engine = Ultima8Engine::get_instance();
+	if (engine && engine->isUIDpadNav()) {
+		Mouse *mouse = Mouse::get_instance();
+		bool gamepadActive = (mouse && mouse->isHiddenForGamepad()) ||
+			(g_system && g_system->hasFeature(OSystem::kFeatureJoystickDeadzone));
+		if (gamepadActive)
+			_focusIdx = 0;
+	}
+}
+
+void KeypadGump::run() {
+	ModalGump::run();
+
+	if (_stickDirX == 0 && _stickDirY == 0)
+		return;
+	if (!g_system)
+		return;
+	uint32 now = g_system->getMillis();
+	if (now >= _stickNextRepeatMs) {
+		moveFocus(_stickDirX, _stickDirY);
+		_stickNextRepeatMs = now + 150;
+	}
 }
 
 void KeypadGump::PaintThis(RenderSurface *surf, int32 lerp_factor, bool scaled) {
 	Gump::PaintThis(surf, lerp_factor, scaled);
 }
 
+void KeypadGump::PaintChildren(RenderSurface *surf, int32 lerp_factor, bool scaled) {
+	ModalGump::PaintChildren(surf, lerp_factor, scaled);
+
+	Ultima8Engine *engine = Ultima8Engine::get_instance();
+	if (!engine || !engine->isUIDpadNav() || _focusIdx < 0 || _focusIdx >= 12)
+		return;
+
+	Gump *btn = getGump(_buttons[_focusIdx]);
+	if (!btn)
+		return;
+
+	Common::Rect32 r = btn->getDims();
+	int32 bx = r.left;
+	int32 by = r.top;
+	btn->GumpToParent(bx, by);
+	int32 bw = r.width();
+	int32 bh = r.height();
+	if (bw <= 2 || bh <= 2)
+		return;
+
+	const bool flashing = (g_system && g_system->getMillis() < _pressFlashUntilMs);
+	const uint32 fillRgba = flashing
+		? TEX32_PACK_RGBA(0x60, 0xFF, 0x88, 0x78)
+		: TEX32_PACK_RGBA(0xFF, 0xD8, 0x30, 0x38);
+	const uint32 borderRgb = flashing
+		? TEX32_PACK_RGB(0x80, 0xFF, 0xA0)
+		: TEX32_PACK_RGB(0xFF, 0xDC, 0x38);
+	const uint32 darkRgb = TEX32_PACK_RGB(0x10, 0x10, 0x10);
+
+	// Soft translucent glow over the focused key
+	Common::Rect32 innerRect(bx, by, bx + bw, by + bh);
+	if (innerRect.left < innerRect.right && innerRect.top < innerRect.bottom)
+		surf->fillBlended(fillRgba, innerRect);
+
+	// Outer 1px dark contrast frame + crisp 2px glowing bezel
+	Common::Rect32 outerDark(bx - 2, by - 2, bx + bw + 2, by + bh + 2);
+	if (outerDark.left < outerDark.right && outerDark.top < outerDark.bottom)
+		surf->frameRect32(darkRgb, outerDark);
+
+	Common::Rect32 hiOuter(bx - 1, by - 1, bx + bw + 1, by + bh + 1);
+	if (hiOuter.left < hiOuter.right && hiOuter.top < hiOuter.bottom)
+		surf->frameRect32(borderRgb, hiOuter);
+
+	Common::Rect32 hiInner(bx, by, bx + bw, by + bh);
+	if (hiInner.left < hiInner.right && hiInner.top < hiInner.bottom)
+		surf->frameRect32(borderRgb, hiInner);
+}
+
 void KeypadGump::focusButton(int idx) {
 	if (idx < 0 || idx >= 12)
 		return;
 	_focusIdx = idx;
-	Gump *btn = getGump(_buttons[idx]);
+}
+
+void KeypadGump::moveFocus(int dcol, int drow) {
+	if (_focusIdx < 0) {
+		focusButton(0);
+		return;
+	}
+	int col = (_focusIdx % 3 + dcol + 3) % 3;
+	int row = (_focusIdx / 3 + drow + 4) % 4;
+	focusButton(row * 3 + col);
+}
+
+void KeypadGump::activateFocusedButton() {
+	if (_focusIdx < 0 || _focusIdx >= 12)
+		focusButton(0);
+	Gump *btn = getGump(_buttons[_focusIdx]);
 	if (!btn)
 		return;
-	Common::Rect32 dims = btn->getDims();
-	int32 sx = dims.left + dims.width() / 2;
-	int32 sy = dims.top + dims.height() / 2;
-	btn->GumpToScreenSpace(sx, sy);
-	Mouse::get_instance()->setMouseCoords(sx, sy);
+	if (g_system)
+		_pressFlashUntilMs = g_system->getMillis() + 100;
+	ChildNotify(btn, ButtonWidget::BUTTON_CLICK);
+}
+
+void KeypadGump::onJoyAxis(int axis, int16 position) {
 	Ultima8Engine *engine = Ultima8Engine::get_instance();
-	if (engine)
-		g_system->warpMouse(engine->gameToHDX(sx), engine->gameToHDY(sy));
+	if (!engine || !engine->isUIDpadNav())
+		return;
+
+	if (axis == Common::JOYSTICK_AXIS_LEFT_STICK_X) {
+		_joyX = position;
+	} else if (axis == Common::JOYSTICK_AXIS_LEFT_STICK_Y) {
+		_joyY = position;
+	} else {
+		return;
+	}
+
+	// Hysteresis deadzone so drifting sticks never accidentally move keypad focus
+	static const int16 kTrigger = 16000;
+	static const int16 kRelease = 10000;
+
+	int newDirX = _stickDirX;
+	int newDirY = _stickDirY;
+
+	if (ABS(_joyX) >= ABS(_joyY)) {
+		if (_joyX >= kTrigger)
+			newDirX = 1;
+		else if (_joyX <= -kTrigger)
+			newDirX = -1;
+		else if (ABS(_joyX) < kRelease)
+			newDirX = 0;
+
+		if (newDirX != 0)
+			newDirY = 0;
+		else if (ABS(_joyY) < kRelease)
+			newDirY = 0;
+	} else {
+		if (_joyY >= kTrigger)
+			newDirY = 1;
+		else if (_joyY <= -kTrigger)
+			newDirY = -1;
+		else if (ABS(_joyY) < kRelease)
+			newDirY = 0;
+
+		if (newDirY != 0)
+			newDirX = 0;
+		else if (ABS(_joyX) < kRelease)
+			newDirX = 0;
+	}
+
+	if (newDirX != _stickDirX || newDirY != _stickDirY) {
+		_stickDirX = newDirX;
+		_stickDirY = newDirY;
+		if (_stickDirX != 0 || _stickDirY != 0) {
+			moveFocus(_stickDirX, _stickDirY);
+			if (g_system)
+				_stickNextRepeatMs = g_system->getMillis() + 300;
+		}
+	}
+}
+
+bool KeypadGump::onJoyButtonDown(int button) {
+	Ultima8Engine *engine = Ultima8Engine::get_instance();
+	if (!engine || !engine->isUIDpadNav())
+		return false;
+
+	switch (button) {
+	case Common::JOYSTICK_BUTTON_DPAD_UP:
+		moveFocus(0, -1);
+		return true;
+	case Common::JOYSTICK_BUTTON_DPAD_DOWN:
+		moveFocus(0, 1);
+		return true;
+	case Common::JOYSTICK_BUTTON_DPAD_LEFT:
+		moveFocus(-1, 0);
+		return true;
+	case Common::JOYSTICK_BUTTON_DPAD_RIGHT:
+		moveFocus(1, 0);
+		return true;
+	case Common::JOYSTICK_BUTTON_A:
+		activateFocusedButton();
+		return true;
+	case Common::JOYSTICK_BUTTON_X:
+		OnKeyDown(Common::KEYCODE_BACKSPACE, 0);
+		return true;
+	case Common::JOYSTICK_BUTTON_B:
+		OnKeyDown(hasDigits() ? Common::KEYCODE_BACKSPACE : Common::KEYCODE_ESCAPE, 0);
+		return true;
+	case Common::JOYSTICK_BUTTON_Y:
+	case Common::JOYSTICK_BUTTON_BACK:
+		OnKeyDown(Common::KEYCODE_ESCAPE, 0);
+		return true;
+	case Common::JOYSTICK_BUTTON_START:
+		OnKeyDown(Common::KEYCODE_RETURN, 0);
+		return true;
+	default:
+		return false;
+	}
 }
 
 bool KeypadGump::OnKeyDown(int key, int mod) {
@@ -142,28 +324,19 @@ bool KeypadGump::OnKeyDown(int key, int mod) {
 	case Common::KEYCODE_LEFT:
 	case Common::KEYCODE_RIGHT:
 		if (dpadNav) {
-			if (_focusIdx < 0) {
-				focusButton(0);
-			} else {
-				int col = _focusIdx % 3;
-				int row = _focusIdx / 3;
-				if (key == Common::KEYCODE_UP)
-					row = (row + 3) % 4;
-				else if (key == Common::KEYCODE_DOWN)
-					row = (row + 1) % 4;
-				else if (key == Common::KEYCODE_LEFT)
-					col = (col + 2) % 3;
-				else if (key == Common::KEYCODE_RIGHT)
-					col = (col + 1) % 3;
-				focusButton(row * 3 + col);
-			}
+			if (key == Common::KEYCODE_UP)
+				moveFocus(0, -1);
+			else if (key == Common::KEYCODE_DOWN)
+				moveFocus(0, 1);
+			else if (key == Common::KEYCODE_LEFT)
+				moveFocus(-1, 0);
+			else if (key == Common::KEYCODE_RIGHT)
+				moveFocus(1, 0);
 		}
 		break;
 	case Common::KEYCODE_SPACE:
-		if (dpadNav && _focusIdx >= 0) {
-			Gump *btn = getGump(_buttons[_focusIdx]);
-			if (btn)
-				ChildNotify(btn, ButtonWidget::BUTTON_CLICK);
+		if (dpadNav) {
+			activateFocusedButton();
 			return true;
 		}
 		break;

@@ -43,11 +43,16 @@ public:
 
 	void InitGump(Gump *newparent, bool take_focus = true) override;
 
+	void run() override;
 	void PaintThis(RenderSurface *, int32 lerp_factor, bool scaled) override;
+	void PaintChildren(RenderSurface *, int32 lerp_factor, bool scaled) override;
 
 	bool OnKeyDown(int key, int mod) override;
 	bool OnTextInput(int unicode) override;
 	void ChildNotify(Gump *child, uint32 message) override;
+
+	void onJoyAxis(int axis, int16 position);
+	bool onJoyButtonDown(int button);
 
 	INTRINSIC(I_showKeypad);
 
@@ -61,9 +66,17 @@ protected:
 
 	void onDigit(int digit);
 	void focusButton(int idx);
+	void moveFocus(int dcol, int drow);
+	void activateFocusedButton();
 
 	ObjId _buttons[12];
 	int _focusIdx;
+	int16 _joyX;
+	int16 _joyY;
+	int _stickDirX;
+	int _stickDirY;
+	uint32 _stickNextRepeatMs;
+	uint32 _pressFlashUntilMs;
 
 	int _value;
 	int _targetValue;
