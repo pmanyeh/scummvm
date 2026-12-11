@@ -492,7 +492,19 @@ uint32 MovieGump::I_playMovieCutsceneRegret(const uint8 *args, unsigned int /*ar
 
 	warning("MovieGump::I_playMovieCutsceneRegret: TODO: use fade argument %d", fade);
 
-	CruMovieViewer(name, 640, 480, nullptr, nullptr, 0);
+	MovieGump *gump = CruMovieViewer(name, 640, 480, nullptr, nullptr, 0);
+	if (gump) {
+		// In No Regret, usecode calls I_playMovieCutsceneRegret synchronously
+		// without inspecting the return value or emitting a suspend opcode
+		// (e.g. back-to-back cutscenes such as 05E -> 05F, anim03 -> 01I,
+		// anim11 -> 10C). Suspend the calling process until the movie closes
+		// so consecutive movies play sequentially instead of overlapping.
+		Process *current = Kernel::get_instance()->getRunningProcess();
+		if (current) {
+			gump->CreateNotifier();
+			current->waitFor(gump->GetNotifyProcess());
+		}
+	}
 
 	return 0;
 }

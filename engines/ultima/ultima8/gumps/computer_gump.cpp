@@ -31,6 +31,8 @@
 #include "ultima/ultima8/gfx/gump_shape_archive.h"
 #include "ultima/ultima8/gfx/shape.h"
 #include "ultima/ultima8/gfx/shape_frame.h"
+#include "ultima/ultima8/gumps/gump_notify_process.h"
+#include "ultima/ultima8/kernel/kernel.h"
 #include "ultima/ultima8/misc/localization.h"
 #include "ultima/ultima8/ultima8.h"
 #include "ultima/ultima8/usecode/uc_machine.h"
@@ -387,6 +389,16 @@ uint32 ComputerGump::I_readComputer(const uint8 *args, unsigned int /*argsize*/)
 	Gump *gump = new ComputerGump(display);
 	gump->InitGump(0);
 	gump->setRelativePosition(CENTER);
+
+	// Usecode calls I_readComputer synchronously without emitting a suspend
+	// opcode (e.g. Regret DATALINK immediately unpauses music / restores HUD,
+	// and class 0x044D immediately calls KeypadGump::I_showKeypad). Wait until
+	// the ComputerGump closes before resuming the calling process.
+	Process *current = Kernel::get_instance()->getRunningProcess();
+	if (current) {
+		gump->CreateNotifier();
+		current->waitFor(gump->GetNotifyProcess());
+	}
 
 	return 0;
 }

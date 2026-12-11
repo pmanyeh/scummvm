@@ -3648,13 +3648,20 @@ uint32 Item::I_legalMoveToPoint(const uint8 *args, unsigned int argsize) {
 	if (!item)
 		return 0;
 
+	Point3 start = item->getLocation();
+	// In Crusader (notably No Regret CRU_SPID / CRU_MINE / SPIDER drop loops),
+	// usecode decrements WorldPoint's 8-bit z by 4 until legalMoveToPoint fails.
+	// When z is 0..3, subtracting 4 wraps unsigned uint8 z to 252..255 (0xFC..0xFF),
+	// which would otherwise sweep upward into empty sky and fall endlessly.
+	if (GAME_IS_CRUSADER && start.z < 16 && z >= 248)
+		return 0;
+
 	//
 	// Return value is 1 when there are no blockers.
 	// If there are blockers, do partial move unless abort_if_blocked is set.
 	//
 	int retval = 1;
 	Common::List<CurrentMap::SweepItem> collisions;
-	Point3 start = item->getLocation();
 	Point3 end(x, y, z);
 	int32 dims[3];
 	item->getFootpadWorld(dims[0], dims[1], dims[2]);

@@ -40,6 +40,7 @@ public:
 	ActorAnimProcess();
 	ActorAnimProcess(Actor *actor, Animation::Sequence action, Direction dir,
 	                 uint32 steps = 0);
+	~ActorAnimProcess() override;
 
 	ENABLE_RUNTIME_CLASSTYPE()
 

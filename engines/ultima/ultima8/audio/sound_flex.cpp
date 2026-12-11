@@ -22,6 +22,7 @@
 #include "ultima/ultima8/audio/sound_flex.h"
 
 #include "common/debug.h"
+#include "common/endian.h"
 #include "common/memstream.h"
 #include "ultima/ultima8/audio/sonarc_audio_sample.h"
 #include "ultima/ultima8/audio/raw_audio_sample.h"
@@ -95,13 +96,21 @@ void SoundFlex::cache(uint32 index) {
 
 	if (!buf || !size) return;
 
-	if (strncmp(reinterpret_cast<const char *>(buf), "ASFX", 4) == 0) {
-		// After the 32 byte header, ASFX (crusader audio) is just raw 11025 data
+	if (size >= 20 && strncmp(reinterpret_cast<const char *>(buf), "ASFX", 4) == 0) {
+		// ASFX (Crusader Asylum Sound System) has a 20-byte header with the
+		// uint32LE PCM sample length at offset +4. Overwritten slots in
+		// No Regret's SOUND.FLX retain the old larger Flex entry size with
+		// stale No Remorse audio past sampleLen (e.g. FEMBURN5/FEMBURN3 screams
+		// trailing ELEVDCLM/ELEVDCLS), so clamp playback to sampleLen.
+		uint32 sampleLen = READ_LE_UINT32(buf + 4);
+		if (sampleLen == 0 || sampleLen > size - 20)
+			sampleLen = size - 20;
 		if (index < _index.size()) {
 			const SoundFlexEntry &entry = _index[index];
-			debug(6, "SoundFlex: Playing sfx %d (%s) with data 0x%04X", index, entry._name.c_str(), entry._data);
+			debug(6, "SoundFlex: Playing sfx %d (%s) with data 0x%04X, len %u (flex %u)",
+			      index, entry._name.c_str(), entry._data, sampleLen, size);
 		}
-		_samples[index] = new RawAudioSample(buf + 32, size - 32, 11025, true, false);
+		_samples[index] = new RawAudioSample(buf + 20, sampleLen, 11025, true, false);
 	} else {
 		_samples[index] = new SonarcAudioSample(buf, size);
 	}

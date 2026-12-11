@@ -488,17 +488,21 @@ uint16 Actor::doAnim(Animation::Sequence anim, Direction dir, unsigned int steps
 		else
 			clearActorFlag(ACT_WEAPONREADY);
 
-		if (anim == Animation::kneelStartCru || anim == Animation::kneelAndFire ||
-				anim == Animation::kneelAndFireSmallWeapon ||
-				anim == Animation::kneelAndFireLargeWeapon ||
-				anim == Animation::kneelCombatRollLeft ||
-				anim == Animation::kneelCombatRollRight ||
-				anim == Animation::combatRollLeft ||
-				anim == Animation::combatRollRight ||
-				anim == Animation::kneelingAdvance ||
-				anim == Animation::kneelingRetreat) {
+		const uint32 cruAction = AnimDat::getActionNumberForSequence(anim, this);
+		if (cruAction == Animation::kneelStartCru ||
+				cruAction == Animation::kneelAndFireSmallWeapon ||
+				cruAction == Animation::kneelAndFireLargeWeapon ||
+				cruAction == Animation::brightKneelAndFireLargeWeapon ||
+				cruAction == Animation::kneelCombatRollLeft ||
+				cruAction == Animation::kneelCombatRollRight ||
+				cruAction == Animation::combatRollLeft ||
+				cruAction == Animation::combatRollRight ||
+				cruAction == Animation::kneelingAdvance ||
+				cruAction == Animation::kneelingRetreat ||
+				cruAction == Animation::kneelingSlowRetreat) {
 			setActorFlag(ACT_KNEELING);
-		} else if (anim != Animation::kneel) {
+		} else if (cruAction != Animation::kneelingWithSmallWeapon &&
+				   cruAction != Animation::kneelingWithLargeWeapon) {
 			clearActorFlag(ACT_KNEELING);
 		}
 
@@ -961,6 +965,13 @@ void Actor::receiveHitCru(uint16 other, Direction dir, int damage, uint16 damage
 
 	_lastTickWasHit = Kernel::get_instance()->getTickNum();
 
+	// Bottomless pits in No Regret (PIT 0x0364) clear ACT_IMMORTAL and loop
+	// synchronously `while (!actor->isDead()) receiveHit(0, 8, getHp(), 8)`
+	// without suspending. If cheat invincibility / ACT_INVINCIBLE zeroes this
+	// lethal environmental hit, UCMachine hangs forever in an infinite loop.
+	const bool pitInstantKill = GAME_IS_REGRET && other == 0 && damage_type == 8 &&
+		damage > 0 && damage >= _hitPoints && !hasActorFlags(ACT_IMMORTAL);
+
 	if (shape != 1 && this != getControlledActor()) {
 		Actor *controlled = getControlledActor();
 		if (!isInCombat()) {
@@ -999,7 +1010,7 @@ void Actor::receiveHitCru(uint16 other, Direction dir, int damage, uint16 damage
 				// }
 			}
 		}
-	} else {
+	} else if (!pitInstantKill) {
 		if (_objId == kMainActorId && Ultima8Engine::get_instance()->isCheatInvincible()) {
 			damage = 0;
 		} else {
@@ -1007,8 +1018,8 @@ void Actor::receiveHitCru(uint16 other, Direction dir, int damage, uint16 damage
 		}
 	}
 
-	if (hasActorFlags(ACT_IMMORTAL | ACT_INVINCIBLE) ||
-		(_objId == kMainActorId && Ultima8Engine::get_instance()->isCheatInvincible()))
+	if (!pitInstantKill && (hasActorFlags(ACT_IMMORTAL | ACT_INVINCIBLE) ||
+		(_objId == kMainActorId && Ultima8Engine::get_instance()->isCheatInvincible())))
 		damage = 0;
 
 	if (damage > _hitPoints)

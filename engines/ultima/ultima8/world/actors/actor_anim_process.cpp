@@ -73,6 +73,11 @@ ActorAnimProcess::ActorAnimProcess(Actor *actor, Animation::Sequence action,
 #endif
 }
 
+ActorAnimProcess::~ActorAnimProcess() {
+	delete _tracker;
+	_tracker = nullptr;
+}
+
 bool ActorAnimProcess::init() {
 	_repeatCounter = 0;
 	_animAborted = false;
@@ -671,13 +676,15 @@ void ActorAnimProcess::terminate() {
 	if (a) {
 		if (_tracker) { // if we were really animating...
 			a->clearActorFlag(Actor::ACT_ANIMLOCK);
-			if (_tracker->getAnimAction()->hasFlags(AnimAction::AAF_DESTROYACTOR)) {
+			if (_tracker->getAnimAction() && _tracker->getAnimAction()->hasFlags(AnimAction::AAF_DESTROYACTOR)) {
 				// destroy the actor
 #ifdef WATCHACTOR
 				if (_itemNum == watchactor)
 					debugC(kDebugActor, "Animation [%u] ActorAnimProcess destroying actor %u",
 						  Kernel::get_instance()->getFrameNum(), _itemNum);
 #endif
+				delete _tracker;
+				_tracker = nullptr;
 				Process *vanishproc = new DestroyItemProcess(a);
 				Kernel::get_instance()->addProcess(vanishproc);
 
@@ -687,6 +694,7 @@ void ActorAnimProcess::terminate() {
 	}
 
 	delete _tracker;
+	_tracker = nullptr;
 
 	Process::terminate();
 }

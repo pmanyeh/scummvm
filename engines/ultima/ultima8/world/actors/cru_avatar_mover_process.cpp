@@ -786,9 +786,11 @@ void CruAvatarMoverProcess::handleModernNormalMode() {
 	if (avatar->isBusy())
 		return;
 
-	if (lastanim != Animation::stand && currentIdleTime == 0) {
+	Animation::Sequence idleanim = avatar->isKneeling() ?
+						Animation::kneel : Animation::stand;
+	if (lastanim != idleanim && currentIdleTime == 0) {
 		avatar->setDir(direction);
-		avatar->setToStartOfAnim(Animation::stand);
+		avatar->setToStartOfAnim(idleanim);
 		return;
 	}
 
@@ -1069,9 +1071,11 @@ void CruAvatarMoverProcess::handleNormalMode() {
 		return;
 	}
 
-	// not doing anything in particular? stand
-	if (lastanim != Animation::stand && currentIdleTime == 0) {
-		waitFor(avatar->doAnim(Animation::stand, direction));
+	// not doing anything in particular? stand (or stay kneeling if crouched by usecode)
+	Animation::Sequence idleanim = avatar->isKneeling() ?
+						Animation::kneel : Animation::stand;
+	if (lastanim != idleanim && currentIdleTime == 0) {
+		waitFor(avatar->doAnim(idleanim, direction));
 		return;
 	}
 

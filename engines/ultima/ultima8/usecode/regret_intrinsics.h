@@ -154,7 +154,7 @@ const Intrinsic RegretIntrinsics[] = {
 	Ultima8Engine::I_setAvatarInStasis, // Intrinsic05F()
 	// 0060
 	Actor::I_isBusy, // Intrinsic060()
-	0, // Actor::I_getField0x13Flag2()
+	Actor::I_isKneeling, // Intrinsic061() (formerly Actor::I_getField0x13Flag2)
 	Actor::I_doAnim, // Intrinsic062()
 	Item::I_legalCreateAtPoint, // Intrinsic063()
 	Item::I_getPoint, // Intrinsic064()
@@ -244,7 +244,7 @@ const Intrinsic RegretIntrinsics[] = {
 	Item::I_andStatus, // Intrinsic0B3()
 	Item::I_getDirToCoords, // Intrinsic0B4()
 	MainActor::I_removeItemCru, // Intrinsic0B5()
-	UCMachine::I_true, // I_updateInventoryUI() - probably not needed?
+	CruStatusGump::I_showStatusGump, // Intrinsic0B6() - redraws/restores status HUD (used by DATALINK exit)
 	Actor::I_getNpcNum, // Intrinsic0B7()
 	Item::I_getCY, // Intrinsic0B8()
 	Item::I_isOn, // Intrinsic0B9()
@@ -539,7 +539,7 @@ const Intrinsic RegretDemoIntrinsics[] = {
 	Actor::I_getLastAnimSet,        // Intrinsic063 10f8:3e26
 	Ultima8Engine::I_setAvatarInStasis, // Intrinsic064 10f8:3d96
 	Actor::I_isBusy,                // Intrinsic065 10f8:0261
-	0, // Actor::I_getField0x13Flag2(), // Intrinsic066 10f8:2499
+	Actor::I_isKneeling,            // Intrinsic066 10f8:2499 (formerly Actor::I_getField0x13Flag2)
 	Actor::I_doAnim,                // Intrinsic067 10f8:039a
 	Item::I_legalCreateAtPoint,     // Intrinsic068 10b0:10c0
 	Item::I_hurl,                   // Intrinsic069 1048:134f
@@ -553,7 +553,7 @@ const Intrinsic RegretDemoIntrinsics[] = {
 	Actor::I_turnToward,            // Intrinsic070 10f8:3961
 	ComputerGump::I_readComputer,   // Intrinsic071 1390:0005
 	MovieGump::I_playMovieCutsceneRegret, // Intrinsic072 1448:0b5a
-	UCMachine::I_true, // update inventory ui updates (not needed)
+	CruStatusGump::I_showStatusGump, // Intrinsic073 - redraws/restores status HUD (used by DATALINK exit)
 	MusicProcess::I_pauseMusic,
 	MusicProcess::I_unpauseMusic,
 	Item::I_isInNpc,                // Intrinsic076 10b0:24f9
@@ -908,7 +908,7 @@ const Intrinsic RegretDeIntrinsics[] = {
 	Ultima8Engine::I_setAvatarInStasis, // Intrinsic05F 10f8:3d96
 	// 0x060
 	Actor::I_isBusy,                // Intrinsic060 10f8:0261
-	0, // Actor::I_getField0x13Flag2(),   // Intrinsic061 10f8:2499
+	Actor::I_isKneeling,            // Intrinsic061 10f8:2499 (formerly Actor::I_getField0x13Flag2)
 	Actor::I_doAnim,                // Intrinsic062 10f8:039a
 	Item::I_legalCreateAtPoint,     // Intrinsic063 10b0:10c0
 	Item::I_getPoint,               // Intrinsic064 10b0:247a
@@ -998,7 +998,7 @@ const Intrinsic RegretDeIntrinsics[] = {
 	Item::I_andStatus,              // Intrinsic0B3 10b0:25cf
 	Item::I_getDirToCoords,         // Intrinsic0B4 10b0:1a2d
 	MainActor::I_removeItemCru,     // Intrinsic0B5 1008:0b7f
-	UCMachine::I_true,              // Intrinsic0B6 1008:005d
+	CruStatusGump::I_showStatusGump, // Intrinsic0B6 1008:005d - redraws/restores status HUD (used by DATALINK exit)
 	Actor::I_getNpcNum,             // Intrinsic0B7 10b0:0cb2
 	Item::I_getCY,                  // Intrinsic0B8 10b0:02de
 	Item::I_isOn,                   // Intrinsic0B9 10b0:1f2e
