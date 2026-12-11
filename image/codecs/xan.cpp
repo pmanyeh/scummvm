@@ -35,6 +35,7 @@
 
 #include "image/codecs/xan.h"
 
+#include "common/array.h"
 #include "common/stream.h"
 #include "common/bitstream.h"
 #include "common/memstream.h"
@@ -51,7 +52,7 @@ namespace Image {
 static const int SCRATCH_SPARE = 256;
 
 XanDecoder::XanDecoder(int width, int height, int bitsPerPixel) : Codec(),
-		_width(width), _height(height), _wc4Mode(false), _surface(nullptr) {
+		_width(width), _height(height), _chromaFormat(kChromaUnknown), _surface(nullptr) {
 	assert(bitsPerPixel == 16);
 	if (bitsPerPixel != 16)
 		error("XanDecoder: BPP must be 16 not %d", bitsPerPixel);
@@ -60,8 +61,10 @@ XanDecoder::XanDecoder(int width, int height, int bitsPerPixel) : Codec(),
 	_scratchbuf = new uint8[_width * _height + SCRATCH_SPARE]();
 	_lumabuf = new uint8[_width * _height]();
 	_ybuf = new uint8[_width * _height]();
-	_ubuf = new uint8[_width * _height / 2]();
-	_vbuf = new uint8[_width * _height / 2]();
+	_ubuf = new uint8[_width * _height / 2];
+	_vbuf = new uint8[_width * _height / 2];
+	memset(_ubuf, 0x80, _width * _height / 2);
+	memset(_vbuf, 0x80, _width * _height / 2);
 
 	_pixelFormat = getDefaultYUVFormat();
 }
@@ -172,9 +175,9 @@ static int _unpack(Common::SeekableReadStream &stream, uint8 *dest, const int de
 
 bool XanDecoder::decodeChroma(Common::SeekableReadStream &stream, const int chroma_off) {
 	if (!chroma_off)
-		return 0;
+		return true;
 
-	if (chroma_off + 4 >= stream.size() - stream.pos()) {
+	if (chroma_off < 0 || chroma_off + 8 > stream.size()) {
 		warning("Invalid chroma block position");
 		return false;
 	}
@@ -182,7 +185,6 @@ bool XanDecoder::decodeChroma(Common::SeekableReadStream &stream, const int chro
 	stream.seek(chroma_off + 4);
 
 	const int mode = stream.readUint16LE();
-	const int table_start = stream.pos();
 	// 2 bytes per table entry
 	const int table_size = stream.readUint16LE() * 2;
 
@@ -196,7 +198,53 @@ bool XanDecoder::decodeChroma(Common::SeekableReadStream &stream, const int chro
 		return false;
 	}
 
-	stream.skip(table_size);
+	// Read the chroma table into memory and detect WC4 16-bit packed (5+5 bit, low 6 bits == 0)
+	// vs No Regret 8-bit (U, V) encoding. Crusader: No Regret ships both formats
+	// (e.g. 04A.AVI and ATGSMVA.AVI use WC4 packed chroma, while most AVIs use 8-bit U/V).
+	Common::Array<uint8> table(table_size);
+	if (table_size > 0 && stream.read(table.data(), table_size) != static_cast<uint32>(table_size)) {
+		warning("Failed to read chroma table");
+		return false;
+	}
+
+	bool useWc4 = (_chromaFormat == kChromaWC4);
+	const int tableEntries = table_size / 2;
+	if (tableEntries > 0) {
+		bool allLow6Zero = true;
+		for (int i = 0; i < tableEntries; i++) {
+			if (table[i * 2] & 0x3F) {
+				allLow6Zero = false;
+				break;
+			}
+		}
+
+		if (!allLow6Zero) {
+			_chromaFormat = kChromaRaw8;
+			useWc4 = false;
+		} else if (tableEntries == 1 && table[0] == 0x00 && table[1] == 0x84) {
+			// WC4 packed neutral gray (0x8400 -> U=128, V=128). Some No Regret
+			// terminal AVIs use this on blank intro frames before switching to
+			// 8-bit UV tables, so decode this frame as WC4 without locking.
+			useWc4 = true;
+		} else if (tableEntries == 1 && table[0] == 0x80 && table[1] == 0x80) {
+			// 8-bit neutral gray (U=128, V=128).
+			useWc4 = false;
+		} else if (_chromaFormat == kChromaRaw8) {
+			useWc4 = false;
+		} else if (tableEntries >= 3) {
+			_chromaFormat = kChromaWC4;
+			useWc4 = true;
+		} else {
+			useWc4 = false;
+			for (int i = 0; i < tableEntries; i++) {
+				if (table[i * 2] != 0x80) {
+					useWc4 = true;
+					break;
+				}
+			}
+		}
+	}
+
 	const int dec_size = _unpack(stream, _scratchbuf, _width * _height);
 	if (dec_size < 0) {
 		warning("Chroma unpacking failed");
@@ -219,20 +267,19 @@ bool XanDecoder::decodeChroma(Common::SeekableReadStream &stream, const int chro
 				if (toff) {
 					if (toff > table_size)
 						return false;
-					const int pos = stream.pos();
-					stream.seek(table_start + toff);
+					const uint8 b0 = table[toff - 2];
+					const uint8 b1 = table[toff - 1];
 					uint8 uval, vval;
-					if (_wc4Mode) {
-						uint16 val = stream.readUint16LE();
+					if (useWc4) {
+						uint16 val = static_cast<uint16>(b0) | (static_cast<uint16>(b1) << 8);
 						uval = (val >> 3) & 0xF8;
 						vval = (val >> 8) & 0xF8;
+						uval = uval | (uval >> 5);
+						vval = vval | (vval >> 5);
 					} else {
-						uval = stream.readByte();
-						vval = stream.readByte();
+						uval = b0;
+						vval = b1;
 					}
-					uval = uval | uval >> 5;
-					vval = vval | vval >> 5;
-					stream.seek(pos);
 					U[x] = uval;
 					V[x] = vval;
 				}
@@ -240,7 +287,7 @@ bool XanDecoder::decodeChroma(Common::SeekableReadStream &stream, const int chro
 			U += pitch;
 			V += pitch;
 		}
-		if (_height % 1) {
+		if (_height & 1) {
 			memcpy(U, U - pitch, pitch);
 			memcpy(V, V - pitch, pitch);
 		}
@@ -257,20 +304,19 @@ bool XanDecoder::decodeChroma(Common::SeekableReadStream &stream, const int chro
 				if (toff) {
 					if (toff > table_size)
 						return false;
-					const int pos = stream.pos();
-					stream.seek(table_start + toff);
+					const uint8 b0 = table[toff - 2];
+					const uint8 b1 = table[toff - 1];
 					uint8 uval, vval;
-					if (_wc4Mode) {
-						uint16 val = stream.readUint16LE();
+					if (useWc4) {
+						uint16 val = static_cast<uint16>(b0) | (static_cast<uint16>(b1) << 8);
 						uval = (val >> 3) & 0xF8;
 						vval = (val >> 8) & 0xF8;
+						uval = uval | (uval >> 5);
+						vval = vval | (vval >> 5);
 					} else {
-						uval = stream.readByte();
-						vval = stream.readByte();
+						uval = b0;
+						vval = b1;
 					}
-					uval = uval | uval >> 5;
-					vval = vval | vval >> 5;
-					stream.seek(pos);
 					U[x] = U[x + 1] = U2[x] = U2[x + 1] = uval;
 					V[x] = V[x + 1] = V2[x] = V2[x + 1] = vval;
 				}
@@ -430,13 +476,13 @@ void XanDecoder::decodeFrameType1(Common::SeekableReadStream &stream) {
 				warning("luma refine2 unpacking failed!");
 				dec2_size = 0;
 			} else {
-				dec2_size = MIN(dec_size, _width * _height / 2 - 1);
+				dec2_size = MIN(dec2_size, _width * _height / 2 - 1);
 			}
 		}
 
 		for (int i = 0; i < dec_size; i++) {
 			int adjust = _scratchbuf[i] * 2;
-			if (dec2_size)
+			if (i < dec2_size)
 				adjust += scratch2[i] * 2;
 			_lumabuf[i * 2 + 1] = (_lumabuf[i * 2 + 1] + adjust) & 0x3F;
 		}

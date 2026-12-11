@@ -75,8 +75,13 @@ private:
 	/** Dest surface pixel format */
 	Graphics::PixelFormat _pixelFormat;
 
-	/** If true, decode chroma vals in Wing Commander 4 style (false = No Regret style) */
-	bool _wc4Mode;
+	/** Detected chroma table encoding format (WC4 16-bit packed vs No Regret 8-bit U/V). */
+	enum ChromaFormat {
+		kChromaUnknown = 0,
+		kChromaRaw8,
+		kChromaWC4
+	};
+	ChromaFormat _chromaFormat;
 
 	/** A buffer to hold scratch data.  Either chroma data in progress, or
 	 * decompressed delta luma values (5-bit).  Interpretation depends on frame type. */
