@@ -237,10 +237,10 @@ static const ADExtraGuiOptionsMap optionsList[] = {
 	{
 		GAMEOPTION_ALWAYS_CHRISTMAS,
 		{
-			_s("Always enable Christmas easter-egg"),
-			_s("Enable the Christmas music at any time of year."),
+			_s("Christmas music easter-egg (\xE8\x81\x96\xE8\xAA\x95\xE7\xAF\x80\xE9\x9F\xB3\xE6\xA8\x82\xE5\xBD\xA9\xE8\x9B\x8B)"),
+			_s("Replace mission background music with the Christmas easter-egg track (off by default)."),
 			"always_christmas",
-			true,
+			false,
 			0,
 			0
 		}

@@ -118,13 +118,11 @@ void CruMusicProcess::playMusic(int track) {
 			track = 0;
 		}
 
-		// Regret has a Christmas music easter egg.
-		if (!GAME_IS_DEMO) {
-			TimeDate t;
-			g_system->getTimeAndDate(t);
-			if ((t.tm_mon == 11 && t.tm_mday >= 24) || ConfMan.getBool("always_christmas")) {
-				track = 22;
-			}
+		// Regret has a Christmas music easter egg (originally Dec 24-31).
+		// Controlled by the "always_christmas" game option (default off) so
+		// players can freely enable or disable it at any time of year.
+		if (!GAME_IS_DEMO && ConfMan.getBool("always_christmas")) {
+			track = 22;
 		}
 	}
 	playMusic_internal(track);
@@ -168,6 +166,15 @@ void CruMusicProcess::playMusic_internal(int track) {
 		// Loop through m16a / m16b / m16c
 		track += _m16offset;
 		_m16offset = (_m16offset + 1) % 4;
+	}
+
+	if (GAME_IS_REGRET && !GAME_IS_DEMO && track == 22 && !ConfMan.getBool("always_christmas")) {
+		// Heal savegames created while the Christmas track was active so
+		// disabling the option immediately restores the map's normal music.
+		World *world = World::get_instance();
+		CurrentMap *curMapObj = world ? world->getCurrentMap() : nullptr;
+		uint32 curmap = curMapObj ? curMapObj->getNum() : 0;
+		track = (curmap < ARRAYSIZE(REGRET_MAP_TRACKS)) ? REGRET_MAP_TRACKS[curmap] : 0;
 	}
 
 	Audio::Mixer *mixer = Ultima8Engine::get_instance()->_mixer;
@@ -255,6 +262,19 @@ void CruMusicProcess::unpauseMusic() {
 	assert(mixer);
 	if (mixer->isSoundHandleActive(_soundHandle))
 		mixer->pauseHandle(_soundHandle, false);
+}
+
+void CruMusicProcess::syncChristmasMusic() {
+	if (!GAME_IS_REGRET || GAME_IS_DEMO)
+		return;
+	// Do not interrupt silence, credits (17), or main menu (18) tracks, or when
+	// a menu holds a saved track (restoreTrackState will apply the setting).
+	if (_savedTrack || _currentTrack == 0 || _currentTrack == 17 || _currentTrack == 18)
+		return;
+	const bool wantXmas = ConfMan.getBool("always_christmas");
+	if ((wantXmas && _currentTrack != 22) || (!wantXmas && _currentTrack == 22)) {
+		playMusic(0x45);
+	}
 }
 
 

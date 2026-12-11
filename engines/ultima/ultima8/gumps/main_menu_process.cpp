@@ -43,7 +43,7 @@ void MainMenuProcess::run() {
 		MusicProcess::get_instance()->playCombatMusic(0);
 	}
 
-	MenuGump::showMenu();
+	MenuGump::showMenu(false);
 
 	terminate();
 }

@@ -52,7 +52,7 @@ public:
 	bool OnTextInput(int unicode) override;
 	void ChildNotify(Gump *child, uint32 message) override;
 
-	static void showMenu();
+	static void showMenu(bool allowClose = true);
 
 	static void inputName();
 

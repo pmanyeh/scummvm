@@ -19,8 +19,8 @@
  *
  */
 
-#ifndef ULTIMA8_GUMPS_REMORSEMENUGUMP_H
-#define ULTIMA8_GUMPS_REMORSEMENUGUMP_H
+#ifndef ULTIMA8_GUMPS_CRU_MENU_GUMP_H
+#define ULTIMA8_GUMPS_CRU_MENU_GUMP_H
 
 #include "ultima/ultima8/gumps/modal_gump.h"
 #include "ultima/ultima8/misc/classtype.h"
@@ -35,8 +35,10 @@ class CruMenuGump : public ModalGump {
 public:
 	ENABLE_RUNTIME_CLASSTYPE()
 
-	CruMenuGump();
+	CruMenuGump(bool allowClose = true);
 	~CruMenuGump() override;
+
+	bool canClose() const { return _allowClose; }
 
 	// Init the gump, call after construction
 	void InitGump(Gump *newparent, bool take_focus = true) override;
@@ -51,6 +53,7 @@ public:
 	void ChildNotify(Gump *child, uint32 message) override;
 
 protected:
+	bool _allowClose;
 
 	virtual void selectEntry(int entry);
 };

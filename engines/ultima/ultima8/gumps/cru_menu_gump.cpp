@@ -50,8 +50,8 @@ DEFINE_RUNTIME_CLASSTYPE_CODE(CruMenuGump)
 static const int MENU_MUSIC_REMORSE = 20;
 static const int MENU_MUSIC_REGRET = 18;
 
-CruMenuGump::CruMenuGump()
-	: ModalGump(0, 0, 640, 480, 0, FLAG_DONT_SAVE) {
+CruMenuGump::CruMenuGump(bool allowClose)
+	: ModalGump(0, 0, 640, 480, 0, FLAG_DONT_SAVE), _allowClose(allowClose) {
 
 	Mouse *mouse = Mouse::get_instance();
 	mouse->pushMouseCursor(Mouse::MOUSE_HAND);
@@ -279,10 +279,13 @@ bool CruMenuGump::OnKeyDown(int key, int mod) {
 	if (Gump::OnKeyDown(key, mod)) return true;
 
 	if (key == Common::KEYCODE_ESCAPE) {
-		// FIXME: this check should probably be in Game or GUIApp
+		// Don't allow closing when forced by MainMenuProcess (post-credits
+		// endgame, death, or demo end), or when avatar is dead / in stasis.
+		Ultima8Engine *engine = Ultima8Engine::get_instance();
 		MainActor *av = getMainActor();
-		if (av && !av->hasActorFlags(Actor::ACT_DEAD))
-			Close(); // don't allow closing if dead/game over
+		if (_allowClose && av && !av->hasActorFlags(Actor::ACT_DEAD) &&
+		    !(engine && engine->isCruStasis()))
+			Close();
 	} else if (key >= Common::KEYCODE_1 && key <= Common::KEYCODE_6) {
 		selectEntry(key - Common::KEYCODE_1 + 1);
 	}

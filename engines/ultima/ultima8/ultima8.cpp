@@ -44,6 +44,7 @@
 #include "ultima/ultima8/gumps/keypad_gump.h"
 #include "ultima/ultima8/gumps/weasel_gump.h"
 #include "ultima/ultima8/gumps/inverter_gump.h"
+#include "ultima/ultima8/gumps/cru_menu_gump.h"
 #include "ultima/ultima8/gumps/menu_gump.h"
 #include "ultima/ultima8/gumps/message_box_gump.h"
 #include "ultima/ultima8/gumps/minimap_gump.h"
@@ -1766,8 +1767,10 @@ void Ultima8Engine::handleActionDown(KeybindingAction action) {
 			if (!gump && GAME_IS_U8 && ConfMan.getBool("esc_closes_gumps"))
 				container = getDesktopGump()->FindFrontChild<ContainerGump>();
 			if (gump) {
-				// ensure any modal gump gets the message to close before we open the menu.
-				gump->Close();
+				// Don't dismiss a forced main menu (e.g. post-credits endgame / death).
+				CruMenuGump *cruMenu = dynamic_cast<CruMenuGump *>(gump);
+				if (!cruMenu || cruMenu->canClose())
+					gump->Close();
 			} else if (container) {
 				container->Close();
 			} else {
@@ -2237,6 +2240,7 @@ void Ultima8Engine::applyGameSettings() {
 		ConfMan.registerDefault("tactical_map_radar", true);
 		ConfMan.registerDefault("tactical_map_reveal", false);
 		ConfMan.registerDefault("widescreen", true);
+		ConfMan.registerDefault("always_christmas", false);
 		bool newHighRes = !ConfMan.hasKey("usehighres") || ConfMan.getBool("usehighres");
 		bool newWidescreen = ConfMan.getBool("widescreen");
 		bool videoChanged = (newHighRes != _highRes || newWidescreen != _widescreen);
@@ -2262,6 +2266,10 @@ void Ultima8Engine::applyGameSettings() {
 		}
 
 		CruTacticalMapHudGump::updateHud();
+
+		CruMusicProcess *cruMusic = dynamic_cast<CruMusicProcess *>(MusicProcess::get_instance());
+		if (cruMusic)
+			cruMusic->syncChristmasMusic();
 
 		Common::Keymapper *keymapper = _eventMan ? _eventMan->getKeymapper() : nullptr;
 		if (keymapper) {

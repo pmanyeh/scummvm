@@ -89,6 +89,9 @@ public:
 	//! Resume the current track after pausing
 	void unpauseMusic() override;
 
+	//! Re-evaluate Christmas music option immediately when toggled in-game
+	void syncChristmasMusic();
+
 	void run() override;
 
 	bool loadData(Common::ReadStream *rs, uint32 version);

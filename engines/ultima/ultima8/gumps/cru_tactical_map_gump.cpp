@@ -202,6 +202,8 @@ bool CruTacticalMapHudGump::shouldRender() const {
 	Ultima8Engine *engine = Ultima8Engine::get_instance();
 	if (!engine || !GAME_IS_CRUSADER || !engine->isTacticalMap() || !engine->isHudMinimapVisible())
 		return false;
+	if (engine->isCruStasis())
+		return false;
 	CruStatusGump *status = CruStatusGump::get_instance();
 	if (!status || status->IsHidden())
 		return false;

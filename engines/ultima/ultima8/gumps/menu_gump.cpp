@@ -264,12 +264,12 @@ bool MenuGump::OnTextInput(int unicode) {
 }
 
 //static
-void MenuGump::showMenu() {
+void MenuGump::showMenu(bool allowClose) {
 	ModalGump *gump;
 	if (GAME_IS_U8)
 		gump = new MenuGump();
 	else
-		gump = new CruMenuGump();
+		gump = new CruMenuGump(allowClose);
 	gump->InitGump(0);
 	gump->setRelativePosition(CENTER);
 }
