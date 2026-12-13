@@ -136,6 +136,7 @@ private:
 
 	bool _highRes;			 //!< Set to true to enable larger screen size
 	bool _widescreen;        //!< Crusader Hor+ widescreen mode (16:9 / 16:10 auto-aspect)
+	bool _hqMovies;          //!< Crusader real-time FMV enhancement (de-scanline, deblock, HD upscale)
 	bool _modernControls;    //!< Crusader modern controls (WASD + mouse aim/fire)
 	bool _smoothCamera;      //!< Crusader smooth camera follow when camera_on_player is enabled
 	bool _uiDpadNav;         //!< D-pad / arrow-key cursor snap navigation in Keypad & Weasel UIs
@@ -525,6 +526,9 @@ public:
 	}
 	bool isWidescreen() const {
 		return _widescreen;
+	}
+	bool isHqMovies() const {
+		return _hqMovies;
 	}
 };
 

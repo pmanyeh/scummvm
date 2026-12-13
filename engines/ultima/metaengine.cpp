@@ -389,6 +389,18 @@ static const ADExtraGuiOptionsMap optionsList[] = {
 			0
 		}
 	},
+	{
+		GAMEOPTION_HQ_MOVIES,
+		{
+			// Real-time FMV enhancement (de-scanline, 4x4 deblocking, Mitchell-Netravali HD upscaling + CAS sharpening)
+			_s("Enhanced movie playback (\xE5\xBD\xB1\xE7\x89\x87\xE7\x95\xAB\xE8\xB3\xAA\xE5\xA2\x9E\xE5\xBC\xB7)"),
+			_s("Removes black scanlines, softens compression blocks, and smoothly upscales FMV cutscenes to window resolution."),
+			"hq_movies",
+			true,
+			0,
+			0
+		}
+	},
 	AD_EXTRA_GUI_OPTIONS_TERMINATOR
 };
 

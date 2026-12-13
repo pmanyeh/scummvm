@@ -194,8 +194,9 @@ void MovieGump::run() {
 					// Create a new TextWidget. No Regret uses font 3
 					int subtitle_font = GAME_IS_REMORSE ? 4 : 3;
 					bool localized = l10n && l10n->isActive();
+					const int32 subWrapW = (_dims.width() > 640) ? ((_dims.width() * 580) / 640) : 580;
 					TextWidget *widget = localized
-						? new TextWidget(0, 0, displaySub, true, subtitle_font, 580, 0, Font::TEXT_CENTER)
+						? new TextWidget(0, 0, displaySub, true, subtitle_font, subWrapW, 0, Font::TEXT_CENTER)
 						: new TextWidget(0, 0, displaySub, true, subtitle_font, 640, 10);
 					widget->InitGump(this);
 					widget->setRelativePosition(BOTTOM_CENTER, 0, -10);
@@ -215,10 +216,52 @@ void MovieGump::run() {
 	}
 }
 
+static bool computeSubtitleBackdropRect(const Common::Rect32 &movieDims, TextWidget *subtitle,
+                                        int32 &bx, int32 &by, int32 &bw, int32 &bh) {
+	int32 x, y;
+	subtitle->getLocation(x, y);
+	Common::Rect32 textdims = subtitle->getDims();
+	const int32 padX = 12;
+	const int32 padY = 4;
+	bx = x - padX;
+	bw = textdims.width() + padX * 2;
+	if (bx < 0) {
+		bw += bx;
+		bx = 0;
+	}
+	if (bx + bw > movieDims.width())
+		bw = movieDims.width() - bx;
+	by = y - padY;
+	bh = textdims.height() + padY * 2;
+	if (by < 0) {
+		bh += by;
+		by = 0;
+	}
+	if (by + bh > movieDims.height())
+		bh = movieDims.height() - by;
+	return (bw > 0 && bh > 0);
+}
+
 void MovieGump::PaintComposited(RenderSurface *surf, int32 lerp_factor, int32 sx, int32 sy) {
 	int32 x = 0, y = 0;
 	GumpToScreenSpace(x, y);
 	_player->paintComposited(surf, ScaleCoord(x, sx), ScaleCoord(y, sy), sx, sy);
+
+	// When enhanced HD movie playback draws onto the composited surface,
+	// it paints over the low-res subtitle backdrop on _screen. Redraw the
+	// crisp HD black subtitle box here before child TextWidget paints on top.
+	if (_subtitleWidget && Ultima8Engine::get_instance()->isHqMovies()) {
+		TextWidget *subtitle = dynamic_cast<TextWidget *>(getGump(_subtitleWidget));
+		int32 bx, by, bw, bh;
+		if (subtitle && computeSubtitleBackdropRect(_dims, subtitle, bx, by, bw, bh)) {
+			const int32 hx0 = ScaleCoord(x + bx, sx);
+			const int32 hy0 = ScaleCoord(y + by, sy);
+			const int32 hx1 = ScaleCoord(x + bx + bw, sx);
+			const int32 hy1 = ScaleCoord(y + by + bh, sy);
+			if (hx1 > hx0 && hy1 > hy0)
+				surf->fill32(TEX32_PACK_RGB(0, 0, 0), hx0, hy0, hx1 - hx0, hy1 - hy0);
+		}
+	}
 }
 
 void MovieGump::RenderSurfaceChanged() {
@@ -241,31 +284,9 @@ void MovieGump::PaintThis(RenderSurface *surf, int32 lerp_factor, bool scaled) {
 	// [x, y] .. [x + textdims.width(), y + textdims.height()] in MovieGump space.
 	if (_subtitleWidget) {
 		TextWidget *subtitle = dynamic_cast<TextWidget *>(getGump(_subtitleWidget));
-		if (subtitle) {
-			int32 x, y;
-			subtitle->getLocation(x, y);
-			Common::Rect32 textdims = subtitle->getDims();
-			const int32 padX = 12;
-			const int32 padY = 4;
-			int32 bx = x - padX;
-			int32 bw = textdims.width() + padX * 2;
-			if (bx < 0) {
-				bw += bx;
-				bx = 0;
-			}
-			if (bx + bw > _dims.width())
-				bw = _dims.width() - bx;
-			int32 by = y - padY;
-			int32 bh = textdims.height() + padY * 2;
-			if (by < 0) {
-				bh += by;
-				by = 0;
-			}
-			if (by + bh > _dims.height())
-				bh = _dims.height() - by;
-			if (bw > 0 && bh > 0)
-				surf->fill32(TEX32_PACK_RGB(0, 0, 0), bx, by, bw, bh);
-		}
+		int32 bx, by, bw, bh;
+		if (subtitle && computeSubtitleBackdropRect(_dims, subtitle, bx, by, bw, bh))
+			surf->fill32(TEX32_PACK_RGB(0, 0, 0), bx, by, bw, bh);
 	}
 
 }
@@ -315,6 +336,20 @@ ProcId MovieGump::U8MovieViewer(Common::SeekableReadStream *rs, bool fade, bool 
 	Common::SeekableReadStream *rs = _tryLoadCruAVI(fname);
 	if (!rs)
 		return nullptr;
+
+	// When usehighres=true (e.g. 1280x720 or 1024x768), expand full-screen 640x480
+	// cutscene containers proportionally to fill the screen height (4:3) so cutscenes
+	// do not shrink into a small centered box compared to 480p mode.
+	if (!parent && !frameshape && x == 640 && y == 480) {
+		RenderSurface *screen = Ultima8Engine::get_instance()->getRenderScreen();
+		if (screen) {
+			Common::Rect32 sdims = screen->getSurfaceDims();
+			if (sdims.width() > 640 && sdims.height() > 480) {
+				y = sdims.height();
+				x = MIN<int>(sdims.width(), (y * 4) / 3);
+			}
+		}
+	}
 
 	MovieGump *gump = new MovieGump(x, y, rs, false, false, pal);
 

@@ -138,7 +138,7 @@ Ultima8Engine::Ultima8Engine(OSystem *syst, const Ultima::UltimaGameDescription 
 																							 _hasCheated(false), _cheatsEnabled(false),
 																							 _fontOverride(false), _fontAntialiasing(false), _audioMixer(0), _inverterGump(nullptr),
 																							 _lerpFactor(256), _inBetweenFrame(false), _crusaderTeleporting(false), _moveKeyFrame(0),
-																							 _highRes(false), _widescreen(false), _modernControls(false), _smoothCamera(false), _uiDpadNav(false), _hudItemName(false), _passableCorpses(false),
+																							 _highRes(false), _widescreen(false), _hqMovies(false), _modernControls(false), _smoothCamera(false), _uiDpadNav(false), _hudItemName(false), _passableCorpses(false),
 																							 _cheatInvincible(false), _cheatInfiniteAmmo(false), _cheatFreeShop(false), _cheatInfiniteItems(false),
 																							 _tacticalMapEnabled(false), _tacticalMapRadar(true), _tacticalMapReveal(false), _hudMinimapVisible(true),
 																							 _mapOrDatalinkHeld(false), _mapOrDatalinkTriggeredHold(false), _mapOrDatalinkDownMs(0),
@@ -822,21 +822,40 @@ Common::Error Ultima8Engine::runGame() {
 // Scale src to the size of dst (same pixel format), nearest neighbour
 template<typename uintX>
 static void scaleNearest(const Graphics::ManagedSurface &src, Graphics::ManagedSurface &dst) {
-	Common::Array<int> xmap(dst.w);
-	for (int x = 0; x < dst.w; x++)
-		xmap[x] = x * src.w / dst.w;
+	static Common::Array<int> xmap;
+	static int cachedSrcW = 0;
+	static int cachedDstW = 0;
+	if (cachedSrcW != src.w || cachedDstW != dst.w) {
+		xmap.resize(dst.w);
+		int *xmWrite = xmap.begin();
+		for (int x = 0; x < dst.w; x++)
+			xmWrite[x] = x * src.w / dst.w;
+		cachedSrcW = src.w;
+		cachedDstW = dst.w;
+	}
+	const int *xm = xmap.begin();
 
 	int lastY = -1;
-	for (int y = 0; y < dst.h; y++) {
+	const int dstW = dst.w;
+	const int dstH = dst.h;
+	const int srcH = src.h;
+	for (int y = 0; y < dstH; y++) {
 		uintX *out = (uintX *)dst.getBasePtr(0, y);
-		int sy = y * src.h / dst.h;
+		int sy = y * srcH / dstH;
 		if (sy == lastY) {
-			memcpy(out, dst.getBasePtr(0, y - 1), dst.w * sizeof(uintX));
+			memcpy(out, dst.getBasePtr(0, y - 1), dstW * sizeof(uintX));
 			continue;
 		}
 		const uintX *in = (const uintX *)src.getBasePtr(0, sy);
-		for (int x = 0; x < dst.w; x++)
-			out[x] = in[xmap[x]];
+		int x = 0;
+		for (; x + 3 < dstW; x += 4) {
+			out[x + 0] = in[xm[x + 0]];
+			out[x + 1] = in[xm[x + 1]];
+			out[x + 2] = in[xm[x + 2]];
+			out[x + 3] = in[xm[x + 3]];
+		}
+		for (; x < dstW; x++)
+			out[x] = in[xm[x]];
 		lastY = sy;
 	}
 }
@@ -2240,12 +2259,14 @@ void Ultima8Engine::applyGameSettings() {
 		ConfMan.registerDefault("tactical_map_radar", true);
 		ConfMan.registerDefault("tactical_map_reveal", false);
 		ConfMan.registerDefault("widescreen", true);
+		ConfMan.registerDefault("hq_movies", true);
 		ConfMan.registerDefault("always_christmas", false);
 		bool newHighRes = !ConfMan.hasKey("usehighres") || ConfMan.getBool("usehighres");
 		bool newWidescreen = ConfMan.getBool("widescreen");
 		bool videoChanged = (newHighRes != _highRes || newWidescreen != _widescreen);
 		_highRes = newHighRes;
 		_widescreen = newWidescreen;
+		_hqMovies = ConfMan.getBool("hq_movies");
 		_modernControls = ConfMan.getBool("modern_controls");
 		_smoothCamera = ConfMan.getBool("smooth_camera");
 		_uiDpadNav = ConfMan.getBool("ui_dpad_nav");
@@ -2278,6 +2299,7 @@ void Ultima8Engine::applyGameSettings() {
 		}
 	} else {
 		_widescreen = false;
+		_hqMovies = false;
 		_modernControls = false;
 		_smoothCamera = false;
 		_uiDpadNav = false;
