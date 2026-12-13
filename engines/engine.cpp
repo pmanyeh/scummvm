@@ -861,6 +861,9 @@ void Engine::openMainMenuDialog() {
 
 bool Engine::warnUserAboutUnsupportedGame(Common::String msg) {
 	if (ConfMan.getBool("enable_unsupported_game_warning")) {
+		// Ensure GuiManager (and TransMan gui_language) is initialized before
+		// evaluating _(...) strings even when TTS is disabled.
+		(void)g_gui;
 		Common::TextToSpeechManager *ttsMan = g_system->getTextToSpeechManager();
 		if (ttsMan != nullptr) {
 			ttsMan->pushState();
@@ -884,6 +887,7 @@ bool Engine::warnUserAboutUnsupportedGame(Common::String msg) {
 
 bool Engine::warnUserAboutUnsupportedAddOn(Common::String addOnName) {
 	if (ConfMan.getBool("enable_unsupported_game_warning")) {
+		(void)g_gui;
 		Common::TextToSpeechManager *ttsMan = g_system->getTextToSpeechManager();
 		if (ttsMan != nullptr) {
 			ttsMan->pushState();
@@ -910,6 +914,7 @@ bool Engine::warnUserAboutUnsupportedAddOn(Common::String addOnName) {
 
 void Engine::warnUserAboutTestingMode() {
 	if (ConfMan.getBool("enable_unsupported_game_warning")) {
+		(void)g_gui;
 		Common::TextToSpeechManager *ttsMan = g_system->getTextToSpeechManager();
 		if (ttsMan != nullptr) {
 			ttsMan->pushState();
@@ -926,6 +931,7 @@ void Engine::warnUserAboutTestingMode() {
 }
 
 void Engine::errorAddingAddOnWithoutBaseGame(Common::String addOnName, Common::String gameId) {
+	(void)g_gui;
 	Common::TextToSpeechManager *ttsMan = g_system->getTextToSpeechManager();
 	if (ttsMan != nullptr) {
 		ttsMan->pushState();
@@ -943,6 +949,7 @@ void Engine::errorAddingAddOnWithoutBaseGame(Common::String addOnName, Common::S
 }
 
 void Engine::errorUnsupportedGame(Common::String extraMsg) {
+	(void)g_gui;
 	Common::TextToSpeechManager *ttsMan = g_system->getTextToSpeechManager();
 	if (ttsMan != nullptr) {
 		ttsMan->pushState();
